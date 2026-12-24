@@ -772,21 +772,39 @@ export class Viewer {
     return this.film(width, height, ratio, drawings, (turn) => paths.turned(from, turn));
   }
 
-  /** From one place to the next; `way` 0 is the view as it is, 1 the first place. Each gives the orientation it was seen in, or the side it is on. */
-  tour(width: number, height: number, ratio: number, places: { seen?: number[]; side?: Vec3 }[], follow: boolean) {
-    const { view, whole, turned } = this.paths(width / height);
-    if (!follow) return this.film(width, height, ratio, true, (turn) => turned(turn ? whole : view, turn));
-    const first = this.framing(view.rotation, width / height, undefined, this.rig.perspective ? 1.6 : 1.42) ?? view, poses = [first];
-    for (const { seen, side } of places) {
+  /** From one place to the next; `way` 0 is the view as it is, 1 the first place, and after the last one all of it again. `follow`: turns to the orientation each was seen in, or to the side it is on; `zoom`: goes close to it. */
+  tour(width: number, height: number, ratio: number, places: { seen?: number[]; side?: Vec3; at: Vec3[]; pick?: Pick }[], { camera, zoom }: { camera: 'still' | 'turn' | 'follow'; zoom: boolean }) {
+    const aspect = width / height, { view, whole, turned } = this.paths(aspect);
+    if (camera === 'turn' || (camera === 'still' && !zoom)) return this.film(width, height, ratio, true, (turn) => turned(turn ? whole : view, turn));
+    const all = (q: THREE.Quaternion) => this.framing(q, aspect, undefined, this.rig.perspective ? 1.24 : 1.12) ?? view;
+    const overview = all(view.rotation), first = camera === 'still' && view.height < overview.height ? view : overview, poses = [first];
+    for (const place of places) {
+      const { seen, side } = place, last = poses[poses.length - 1];
       // Without a view of its own: turned about until its side faces the viewer
       const out = side && new THREE.Vector3(...side), facing = (p: Pose) => (out ? out.dot(new THREE.Vector3(0, 0, 1).applyQuaternion(p.rotation)) : 0);
-      const last = poses[poses.length - 1], q = seen ? new THREE.Quaternion().fromArray(seen) : facing(last) > 0.35 || !out ? last.rotation : Array.from({ length: 8 }, (_, i) => turned(first, i / 8)).reduce((a, b) => (facing(b) > facing(a) + 1e-3 ? b : a)).rotation;
-      poses.push(this.framing(q, width / height, undefined, this.rig.perspective ? 1.6 : 1.42) ?? last);
+      const q = camera === 'still' ? view.rotation : seen ? new THREE.Quaternion().fromArray(seen) : facing(last) > 0.35 || !out ? last.rotation : Array.from({ length: 8 }, (_, i) => turned(first, i / 8)).reduce((a, b) => (facing(b) > facing(a) + 1e-3 ? b : a)).rotation;
+      poses.push(zoom ? this.closeUp(q, aspect, place, all(q)) : all(q));
     }
+    poses.push(overview);
     return this.film(width, height, ratio, true, (way) => {
-      const i = Math.min(Math.floor(way), poses.length - 2), a = poses[Math.max(0, i)], b = poses[Math.max(0, i) + 1] ?? a, t = way - Math.max(0, i);
-      return { target: a.target.clone().lerp(b.target, t), rotation: a.rotation.clone().slerp(b.rotation, t), height: a.height + (b.height - a.height) * t };
+      const i = Math.max(0, Math.min(Math.floor(way), poses.length - 2)), a = poses[i], b = poses[i + 1], t = way - i;
+      // Backs off a little on long ways, so that one sees where it goes.
+      const straight = a.height * (b.height / a.height) ** t, far = Math.min(overview.height, a.target.distanceTo(b.target) * 1.2), bump = Math.max(0, far - Math.max(a.height, b.height));
+      return { target: a.target.clone().lerp(b.target, t), rotation: a.rotation.clone().slerp(b.rotation, t), height: straight + bump * Math.sin(Math.PI * t) ** 2 };
     });
+  }
+
+  /** Close to a place, but with enough around it to see where it is; never further away than `all`. */
+  private closeUp(rotation: THREE.Quaternion, aspect: number, { at, pick }: { at: Vec3[]; pick?: Pick }, all: Pose): Pose {
+    const inverse = rotation.clone().invert(), box = new THREE.Box3(), p = new THREE.Vector3();
+    const add = (v: THREE.Vector3) => box.expandByPoint(v.applyQuaternion(inverse));
+    for (const x of at) add(p.set(...x));
+    const leaf = pick && this.models.get(pick.doc)?.byNode.get(pick.node);
+    if (leaf && pick.kind === 'face') for (let i = leaf.part.faceStart[pick.index] * 3; i < leaf.part.faceStart[pick.index + 1] * 3; i++) add(p.fromArray(leaf.part.positions, leaf.part.indices[i] * 3).applyMatrix4(leaf.matrix));
+    if (leaf && pick.kind === 'edge') for (let i = leaf.part.edgeStart[pick.index]; i < leaf.part.edgeStart[pick.index + 1]; i++) add(p.fromArray(leaf.part.edgePoints, i * 3).applyMatrix4(leaf.matrix));
+    const s = box.getSize(new THREE.Vector3()), size = Math.max(s.y, s.x / aspect);
+    const height = size > 1e-6 * all.height ? Math.max(1.7 * size, 0.9 * Math.sqrt(size * all.height)) : 0.5 * all.height;
+    return height < all.height ? { target: box.getCenter(new THREE.Vector3()).applyQuaternion(rotation), rotation: rotation.clone(), height } : all;
   }
 
   /** Draws into videos. `frame` draws the camera at a point of its path; `end` restores the view. */

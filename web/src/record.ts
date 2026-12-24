@@ -17,10 +17,10 @@ function plan({ format, quality }: VideoOptions) {
   return { width, height, side, bitrate: Math.round(width * height * FPS * bits) };
 }
 /** Bytes at the wanted rate; graphics cards may take up to twice as much. */
-export const videoSize = (o: VideoOptions, seconds: number) => (plan(o).bitrate * seconds) / 8;
+export const videoSize = (o: VideoOptions, seconds: number, rate = 1) => (plan(o).bitrate * rate * seconds) / 8;
 
 /** Draws a video. `frame` answers whether anything has changed since the one before; `t` in seconds. */
-export interface Film { seconds: number; name: string; open(width: number, height: number, scale: number): { frame(t: number, ctx: CanvasRenderingContext2D): boolean; end(): void } }
+export interface Film { seconds: number; /** Times the usual amount of data, for much movement */ rate?: number; name: string; open(width: number, height: number, scale: number): { frame(t: number, ctx: CanvasRenderingContext2D): boolean; end(): void } }
 
 /** Lets the page breathe; unlike timers this also runs at full speed in the background. */
 const pause = () => new Promise<void>((done) => {
@@ -33,7 +33,7 @@ export async function makeVideo(options: VideoOptions, brand: Brand, film: Film,
   if (typeof VideoEncoder === 'undefined')
     throw new Error(isSecureContext ? tr('This browser cannot create videos. Please use a current browser such as Chrome, Edge or Firefox.', 'Dieser Browser kann keine Videos erstellen. Bitte einen aktuellen Browser wie Chrome, Edge oder Firefox verwenden.') : tr('Videos only work if the address starts with https://.', 'Videos gehen nur, wenn die Adresse mit https:// beginnt.'));
   const { BufferTarget, CanvasSource, getFirstEncodableVideoCodec, Mp4OutputFormat, Output, WebMOutputFormat } = await import('mediabunny');
-  const { width, height, side, bitrate } = plan(options), frames = Math.round(film.seconds * FPS);
+  const { width, height, side, bitrate: usual } = plan(options), bitrate = Math.round(usual * (film.rate ?? 1)), frames = Math.round(film.seconds * FPS);
   // H.264 in MP4 plays everywhere; the others are for browsers without it.
   const codec = await getFirstEncodableVideoCodec(['avc', 'vp9', 'av1', 'vp8'], { width, height, bitrate });
   if (!codec) throw new Error(tr('This browser cannot create a video in this size. Please choose a lower quality.', 'Dieser Browser kann in dieser Größe kein Video erstellen. Bitte eine kleinere Qualität wählen.'));

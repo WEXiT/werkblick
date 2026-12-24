@@ -1503,7 +1503,7 @@ checksum = "ccf3ec651a847eb01de73ccad15eb7d99f80485de043efb2f370cd654f4ea44b"
 
 [[package]]
 name = "werkblick"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "anyhow",
  "axum",
@@ -1524,7 +1524,7 @@ dependencies = [
 
 [[package]]
 name = "werkblick-cad"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "anyhow",
  "rayon",
@@ -1535,7 +1535,7 @@ dependencies = [
 
 [[package]]
 name = "werkblick-core"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "anyhow",
  "base64 0.22.1",
@@ -1551,7 +1551,7 @@ dependencies = [
 
 [[package]]
 name = "werkblick-measure"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "anyhow",
  "rayon",
@@ -1562,7 +1562,7 @@ dependencies = [
 
 [[package]]
 name = "werkblick-occt"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "cxx",
  "cxx-build",
@@ -1570,7 +1570,7 @@ dependencies = [
 
 [[package]]
 name = "werkblick-wasm"
-version = "1.4.0"
+version = "1.4.1"
 dependencies = [
  "anyhow",
  "rayon",
