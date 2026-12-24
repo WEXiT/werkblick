@@ -1,0 +1,27 @@
+[package]
+name = "werkblick"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Lokaler CAD-Viewer zum Messen von STEP-, STL- und 3MF-Dateien"
+
+[dependencies]
+anyhow = "1"
+axum = { version = "0.8", features = ["multipart"] }
+lexopt = "0.3"
+mime_guess = "2"
+rayon = "1"
+rust-embed = "8"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+tokio = { version = "1", features = ["rt-multi-thread", "net", "fs", "io-util", "time", "macros", "sync", "process"] }
+werkblick-core = { path = "../core" }
+werkblick-measure = { path = "../measure" }
+werkblick-cad = { path = "../cad" }
+
+[build-dependencies]
+winresource = "0.1"
+
+[dev-dependencies]
+ureq = { version = "3", default-features = false, features = ["json"] }

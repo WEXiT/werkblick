@@ -1,0 +1,22 @@
+[package]
+name = "werkblick-wasm"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Mesh import and measuring for the browser version"
+
+[lib]
+crate-type = ["cdylib", "staticlib", "rlib"]
+
+[features]
+# Exact CAD formats; needs Open CASCADE and the Emscripten target.
+cad = ["dep:werkblick-cad", "dep:rayon"]
+
+[dependencies]
+anyhow = "1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+rayon = { version = "1", optional = true }
+werkblick-cad = { path = "../cad", optional = true }
+werkblick-core = { path = "../core" }
+werkblick-measure = { path = "../measure" }

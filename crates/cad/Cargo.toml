@@ -1,0 +1,13 @@
+[package]
+name = "werkblick-cad"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Import and measuring requests on exact CAD geometry"
+
+[dependencies]
+anyhow = "1"
+rayon = "1"
+werkblick-core = { path = "../core" }
+werkblick-measure = { path = "../measure" }
+werkblick-occt = { path = "../occt" }

@@ -1,0 +1,12 @@
+[package]
+name = "werkblick-occt"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+description = "Bridge to the Open CASCADE Technology CAD kernel"
+
+[dependencies]
+cxx = "1"
+
+[build-dependencies]
+cxx-build = "1"

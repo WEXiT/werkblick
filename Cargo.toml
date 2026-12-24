@@ -1,0 +1,25 @@
+[workspace]
+resolver = "2"
+members = ["crates/occt", "crates/core", "crates/measure", "crates/cad", "crates/app", "crates/wasm"]
+default-members = ["crates/app"]
+
+[workspace.package]
+version = "1.0.0"
+edition = "2021"
+license = "MIT"
+
+[profile.release]
+lto = "thin"
+codegen-units = 4
+
+# Geometry code is unusably slow without optimisation, also in tests.
+[profile.dev]
+opt-level = 2
+debug = "line-tables-only"
+
+[profile.wasm]
+inherits = "release"
+lto = "fat"
+codegen-units = 1
+panic = "abort"
+strip = true
