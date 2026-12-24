@@ -87,6 +87,27 @@ function screen(d: Dimensioned, v: Viewer, w: number, h: number) {
   return { m, k, o, seen, reach, room };
 }
 
+/** A step from one place towards another: across a measured line, around a circle. */
+export function towards(d: Dimensioned, from: Place, to: Place, share: number): Place {
+  const blend = (a: number, b: number) => (Math.abs(b - a) < 1e-3 ? b : a + (b - a) * share), rest = { along: blend(from.along, to.along), past: blend(from.past, to.past) };
+  if (d.kind === 'round') {
+    const u = square(d, from.dir), w = square(d, to.dir), side = cross(d.axis ?? (Math.abs(u[2]) < 0.9 ? [0, 0, 1] : [1, 0, 0]), u);
+    const a = Math.atan2(dot(w, side), dot(w, u)) * share;
+    // A sphere has no plane of its own to turn in.
+    const dir = d.axis ? add(add([0, 0, 0], u, Math.cos(a)), side, Math.sin(a)) : add(add([0, 0, 0], u, 1 - share), w, share + 1e-3);
+    return { dir: len(dir) > 1e-3 ? unit(dir) : w, far: blend(from.far, to.far), ...rest };
+  }
+  const v = add(add([0, 0, 0], from.dir, from.far * (1 - share)), to.dir, to.far * share), far = len(v);
+  return { dir: far > 1e-3 ? unit(v) : to.dir, far, ...rest };
+}
+
+/** A sphere looks the same from everywhere: its dimension stays in the plane of the picture. */
+export function facing(d: Dimensioned, p: Place, v: Viewer): Place {
+  if (d.kind !== 'round' || d.axis) return p;
+  const eye = v.toEye(d.center), flat = add(p.dir, eye, -dot(p.dir, eye));
+  return len(flat) > 1e-3 ? { ...p, dir: unit(flat) } : p;
+}
+
 /** Whether a place chosen earlier, perhaps from another side or distance, is still good. */
 export function fits(d: Dimensioned, p: Place, v: Viewer, w: number, h: number): boolean {
   const { seen, reach, room } = screen(d, v, w, h), s = seen(square(d, p.dir));
@@ -99,7 +120,7 @@ export function fits(d: Dimensioned, p: Place, v: Viewer, w: number, h: number):
 export function choices(d: Dimensioned, v: Viewer, w: number, h: number): Place[] {
   const { m, o, seen, reach, room } = screen(d, v, w, h), eye = v.toEye(m), out: Place[] = [];
   if (d.kind === 'round') {
-    const u = square(d, sub(d.rim, d.center)), side = cross(d.axis ?? eye, u);
+    const u = facing(d, { dir: square(d, sub(d.rim, d.center)), far: 0, along: 0, past: 0 }, v).dir, side = cross(d.axis ?? eye, u);
     for (const more of [0, 42, 84, 126]) for (const a of [0, 0.5, -0.5, 1, -1, 1.6, -1.6, 2.4, -2.4, Math.PI]) {
       const dir = unit(add(add([0, 0, 0], u, Math.cos(a)), side, Math.sin(a))), s = seen(dir);
       if (!s.flat) out.push({ dir, far: HEAD * 1.7 + (6 + more + reach(s)) / s.f, along: 0, past: 0 });

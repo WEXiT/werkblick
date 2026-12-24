@@ -10,9 +10,9 @@ import { build, buildOnPart, feature, FILE, FILTER, METHODS, type Feature, type 
 import { loadTags, PALETTE, storeTags, translated, type Mark, type Tag } from './tags';
 import { buildSteps, share, type How, type Ref, type RefKind } from './build';
 import { clicks, endOf, forget, measure, repeat, sum, TOOLS, withVariant, type Measurement, type Tool } from './measure';
-import { paintNotes, show } from './callouts';
+import { paintNotes, show, type Steady } from './callouts';
 import { makeVideo, type Film, type VideoOptions } from './record';
-import { part, stops, tourAt, tourLength, tourRate, zooms, type TourOptions } from './tour';
+import { part, stops, swayAt, sways, tourAt, tourLength, tourRate, zooms, type TourOptions } from './tour';
 import { keyOf, Model, type DisplayMode, type Leaf } from './viewer/model';
 import type { Decal } from './viewer/decals';
 import { sift, split, subtract, type Area } from './viewer/lasso';
@@ -50,7 +50,7 @@ export interface MenuState { x: number; y: number; measurement?: string; mark?: 
 export interface Toast { id: number; text: string; kind: 'error' | 'info' }
 
 const STORAGE = 'werkblick.settings';
-const defaults: Settings = { language: 'en', theme: 'system', inch: false, decimals: 2, radius: false, perspective: false, mode: 'edges', density: 0, system: false, white: false, photoClear: true, photoLabels: true, video: { format: 'wide', quality: 'normal', seconds: 8 }, tour: { measurements: true, marks: true, memos: true, each: 2, keep: true, camera: 'still', zoom: true }, saveAs: 'step', light: 'studio', turn: 0, grain: 1, room: 'none', base: 0, brand: NO_BRAND, technical: false, speed: 24, sheet: { company: '', logo: '', views: true, measures: true } };
+const defaults: Settings = { language: 'en', theme: 'system', inch: false, decimals: 2, radius: false, perspective: false, mode: 'edges', density: 0, system: false, white: false, photoClear: true, photoLabels: true, video: { format: 'wide', quality: 'normal', seconds: 8 }, tour: { measurements: true, marks: true, memos: true, each: 2, show: 'all', camera: 'still', zoom: true, sway: true }, saveAs: 'step', light: 'studio', turn: 0, grain: 1, room: 'none', base: 0, brand: NO_BRAND, technical: false, speed: 24, sheet: { company: '', logo: '', views: true, measures: true } };
 function stored(): Settings {
   try {
     const s: Settings = { ...defaults, ...JSON.parse(localStorage.getItem(STORAGE) ?? '{}') };
@@ -308,7 +308,7 @@ async function record(filming: 'turn' | 'tour', film: (v: Viewer) => Film) {
 
 /** The part turns once. */
 export const recordVideo = () => record('turn', (v) => {
-  const { seconds, notes = false, start } = get().settings.video, kept = new Map<string, number>();
+  const { seconds, notes = false, start } = get().settings.video, kept: Steady = new Map();
   return { seconds, name: tr('360-degrees', '360-Grad'), open: (width, height, scale) => {
     const table = v.turntable(width, height, scale, { drawings: notes, whole: start === 'whole' });
     return { end: table.end, frame: (t, ctx) => { table.frame(t / seconds, ctx); if (notes) paintNotes(ctx, scale, v, get(), kept); return true; } };
@@ -317,7 +317,7 @@ export const recordVideo = () => record('turn', (v) => {
 
 /** Measurements, marks and notes appear one after another. */
 export const recordTour = () => record('tour', (v) => {
-  const state = get(), o = state.settings.tour, all = stops(state, o), seconds = tourLength(all.length, o), kept = new Map<string, number>();
+  const state = get(), o = state.settings.tour, all = stops(state, o), seconds = tourLength(all.length, o), kept: Steady = new Map();
   return { seconds, rate: tourRate(o), name: tr('Measurements', 'Messvideo'), open: (width, height, pixels) => {
     // Here the values are what matters, so they are written larger.
     const scale = pixels * 1.35;
@@ -325,11 +325,14 @@ export const recordTour = () => record('tour', (v) => {
     const table = v.tour(width, height, scale, all, { camera: o.camera, zoom: zooms(o) });
     return { end: table.end, frame: (t, ctx) => {
       const { way, shown, end } = tourAt(t, all.length, o), now = part(state, all, shown, o, end), lit = end || !shown ? null : all[shown - 1].id;
-      const at = o.camera === 'turn' ? Math.max(1e-9, t / seconds) : o.camera === 'follow' || zooms(o) ? way : 0, seen = `${shown} ${end}`;
-      if (last === `${seen} ${at}`) return false; // the same picture again
-      if (!last.startsWith(`${seen} `)) show(v, now, lit);
-      last = `${seen} ${at}`;
-      table.frame(at, ctx);
+      const sway = sways(o) ? swayAt(t, seconds) : undefined, at = o.camera === 'turn' ? Math.max(1e-9, t / seconds) : o.camera === 'follow' || zooms(o) ? way : 0, seen = `${shown} ${end}`, picture = `${seen} ${at} ${sway}`;
+      if (last === picture) return false; // the same picture again
+      if (!last.startsWith(`${seen} `)) {
+        show(v, now, lit);
+        v.showPicks(now.measurements.find((m) => m.id === lit)?.picks ?? [], false);
+      }
+      last = picture;
+      table.frame(at, ctx, sway);
       paintNotes(ctx, scale, v, now, kept, lit);
       return true;
     } };

@@ -4,7 +4,7 @@
 import type { Pick, Vec3 } from './api';
 import { chosen, offsets, places } from './labels';
 import { detail, drawing, labelText, type Measurement } from './measure';
-import { choices, figure, fits, middle, placeAt, type Dimensioned, type Place } from './placing';
+import { choices, facing, figure, fits, middle, placeAt, towards, type Dimensioned, type Place } from './placing';
 import type { useStore } from './state';
 import { keyOf } from './viewer/model';
 import type { Drawing, Viewer } from './viewer/viewer';
@@ -81,8 +81,13 @@ export interface Spot { note: Note; x: number; y: number; dx: number; dy: number
 /** Half the width and height of a text */
 const sizeOf = (m: Note): [number, number] => [Math.max(m.text.length * 4, (m.more?.length ?? 0) * 3.3) + 10, m.more ? 20 : 12];
 
+/** Texts of a video from picture to picture: they stay where they are, and glide if they have to go somewhere else. */
+export type Steady = Map<string, { /** Where it belongs */ goal: Place | number; /** Where it is */ place?: Place; spot?: [number, number]; /** Pictures in which its place was not good */ bad: number; /** Pictures since it last had to move */ age: number }>;
+/** Share of the rest of the way per picture; sets off gently. */
+const glide = (age: number) => Math.min(0.14, 0.012 * (age + 1));
+
 /** Place of a text on its dimension line. A place once chosen is kept as long as it is good, so that the text turns with the part. */
-function settled(v: Viewer, note: Note, what: Dimensioned, [w, h]: [number, number], free: (at: Vec3) => boolean): Place {
+function settled(v: Viewer, note: Note, what: Dimensioned, [w, h]: [number, number], free: (at: Vec3) => boolean, steady?: Steady): Place {
   const old = offsets.get(note.id);
   if (old) {
     // From the time when texts stood anywhere beside their lines
@@ -92,17 +97,36 @@ function settled(v: Viewer, note: Note, what: Dimensioned, [w, h]: [number, numb
   }
   const mine = places.get(note.id);
   if (mine) return mine;
-  const k = v.pixelAt(middle(what)), at = (p: Place) => figure(what, p, k).at, of = JSON.stringify(what), last = chosen.get(note.id);
-  if (last && last.of === of && fits(what, last.place, v, w, h) && free(at(last.place))) return last.place;
+  const k = v.pixelAt(middle(what)), at = (p: Place) => figure(what, p, k).at, of = JSON.stringify(what), last = chosen.get(note.id), now = steady?.get(note.id);
+  if (now?.place) {
+    let goal = facing(what, now.goal as Place, v);
+    now.goal = goal;
+    const good = fits(what, goal, v, w, h);
+    now.age++;
+    now.bad = good && free(at(goal)) ? 0 : now.bad + 1;
+    if (now.bad > (good ? 12 : 8) && now.age > 40) {
+      const better = choices(what, v, w, h).find((p) => free(at(p)));
+      if (better) { now.goal = goal = better; now.age = now.bad = 0; }
+    }
+    now.place = towards(what, facing(what, now.place, v), goal, glide(now.age));
+    chosen.set(note.id, { place: now.place, of });
+    return now.place;
+  }
+  const start = (place: Place) => { steady?.set(note.id, { goal: place, place, bad: 0, age: 99 }); return place; };
+  const before = last && facing(what, last.place, v);
+  if (before && last.of === of && fits(what, before, v, w, h) && free(at(before))) {
+    chosen.set(note.id, { place: before, of });
+    return start(before);
+  }
   const all = choices(what, v, w, h), { width, height } = v.canvasSize;
   const seen = (p: Place) => { const q = v.project(at(p)); return q.x > w && q.x < width - w && q.y > h && q.y < height - h; };
   const place = all.find((p) => free(at(p)) && seen(p)) ?? all.find((p) => free(at(p))) ?? all[0];
   chosen.set(note.id, { place, of });
-  return place;
+  return start(place);
 }
 
 /** Places all texts for the current view so that they avoid each other. `kept` remembers the places so that they do not jump in a video. */
-export function layout(v: Viewer, state: State, kept?: Map<string, number>): Spot[] {
+export function layout(v: Viewer, state: State, kept?: Steady): Spot[] {
   const taken: [number, number, number, number][] = [];
   // Texts the user has placed stay where they are, then the active one chooses, then the others in order.
   const rank = (n: Note) => (places.has(n.id) || offsets.has(n.id) ? 2 : 0) + Number(n.id === state.active);
@@ -110,7 +134,7 @@ export function layout(v: Viewer, state: State, kept?: Map<string, number>): Spo
     const p = v.project(note.anchor), [long, high] = sizeOf(note), half = note.id === state.editing ? 110 : long;
     const clearOf = (x: number, y: number) => taken.every(([tx, ty, tw, th]) => Math.abs(tx - x) > tw + half || Math.abs(ty - y) > th + high);
     if (note.what) {
-      const place = settled(v, note, note.what, [half, high], (at) => { const q = v.project(at); return clearOf(q.x, q.y); });
+      const place = settled(v, note, note.what, [half, high], (at) => { const q = v.project(at); return clearOf(q.x, q.y); }, kept);
       const q = v.project(figure(note.what, place, v.pixelAt(middle(note.what))).at);
       taken.push([q.x, q.y, half, high]);
       return { note, x: q.x, y: q.y, dx: 0, dy: 0, off: q.behind, back: false };
@@ -119,9 +143,15 @@ export function layout(v: Viewer, state: State, kept?: Map<string, number>): Spo
     const off = p.behind || (!!note.pick && v.cutAway(note.pick));
     const free = ([dx, dy]: [number, number]) => clearOf(p.x + dx, p.y + dy);
     const own = clear(v, note, p, half), tries = note.side ? [...outside(v, note, p, half), ...TRIES] : own ? [own, [-own[0], -own[1]] as [number, number], ...TRIES] : TRIES;
-    const last = kept?.get(note.id), first = last !== undefined && tries[last] && free(tries[last]) ? last : Math.max(0, tries.findIndex(free));
-    kept?.set(note.id, first);
-    const [dx, dy] = offsets.get(note.id) ?? tries[first];
+    const now = kept?.get(note.id), best = () => Math.max(0, tries.findIndex(free));
+    let [dx, dy] = offsets.get(note.id) ?? tries[now ? (now.goal as number) : best()] ?? tries[0];
+    if (now?.spot && !offsets.has(note.id)) {
+      now.age++;
+      now.bad = free([dx, dy]) ? 0 : now.bad + 1;
+      if (now.bad > 12 && now.age > 40 && tries.some(free)) { [dx, dy] = tries[(now.goal = best())]; now.age = now.bad = 0; }
+      const share = glide(now.age);
+      now.spot = [dx, dy] = [now.spot[0] + (dx - now.spot[0]) * share, now.spot[1] + (dy - now.spot[1]) * share];
+    } else if (!now) kept?.set(note.id, { goal: best(), spot: [dx, dy], bad: 0, age: 99 });
     if (!off) taken.push([p.x + dx, p.y + dy, half, high]);
     return { note, x: p.x, y: p.y, dx, dy, off, back: !!note.side && v.toEye(note.anchor).reduce((a, e, i) => a + e * note.side![i], 0) < -0.02 };
   });
@@ -131,7 +161,7 @@ const HALO = 'rgb(255 255 255 / 0.85)';
 export const ARROW = [11, 4.2] as const; // length and half the width of the head
 
 /** Draws the texts into a picture; `k` picture pixels per pixel on the screen. `lit` stands out. */
-export function paintNotes(ctx: CanvasRenderingContext2D, k: number, v: Viewer, state: State, kept?: Map<string, number>, lit = state.active) {
+export function paintNotes(ctx: CanvasRenderingContext2D, k: number, v: Viewer, state: State, kept?: Steady, lit = state.active) {
   const css = getComputedStyle(document.documentElement);
   ctx.save();
   ctx.textAlign = 'center';
@@ -145,8 +175,8 @@ export function paintNotes(ctx: CanvasRenderingContext2D, k: number, v: Viewer, 
     const second = m.more ? ctx.measureText(m.more).width : 0;
     font(false);
     const w = Math.max(ctx.measureText(m.text).width, second) + 14 * k, h = (m.more ? 36 : 22) * k, { width, height } = ctx.canvas;
-    // Texts of points in the picture stay inside it.
-    const inside = (at: number, half: number, from: number, all: number) => (from > 0 && from < all ? Math.min(Math.max(at, half + 2 * k), all - half - 2 * k) : at);
+    // Texts of points in the picture stay inside it, and leave it together with their point.
+    const inside = (at: number, half: number, from: number, all: number) => Math.min(Math.max(at, half + 2 * k + 3 * Math.min(0, from)), all - half - 2 * k + 3 * Math.max(0, from - all));
     const x = inside((px + dx) * k, w / 2, px * k, width), y = inside((py + dy) * k, h / 2, py * k, height);
     ctx.globalAlpha = back ? 0.55 : 1;
     ctx.strokeStyle = ctx.fillStyle = m.color ?? css.getPropertyValue(m.kind === 'memo' ? '--accent' : '--measure');

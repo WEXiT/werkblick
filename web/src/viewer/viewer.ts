@@ -788,9 +788,8 @@ export class Viewer {
     poses.push(overview);
     return this.film(width, height, ratio, true, (way) => {
       const i = Math.max(0, Math.min(Math.floor(way), poses.length - 2)), a = poses[i], b = poses[i + 1], t = way - i;
-      // Backs off a little on long ways, so that one sees where it goes.
-      const straight = a.height * (b.height / a.height) ** t, far = Math.min(overview.height, a.target.distanceTo(b.target) * 1.2), bump = Math.max(0, far - Math.max(a.height, b.height));
-      return { target: a.target.clone().lerp(b.target, t), rotation: a.rotation.clone().slerp(b.rotation, t), height: straight + bump * Math.sin(Math.PI * t) ** 2 };
+      const { share, height } = flight(a.height, b.height, a.target.distanceTo(b.target), t);
+      return { target: a.target.clone().lerp(b.target, share), rotation: a.rotation.clone().slerp(b.rotation, t), height };
     });
   }
 
@@ -807,13 +806,14 @@ export class Viewer {
     return height < all.height ? { target: box.getCenter(new THREE.Vector3()).applyQuaternion(rotation), rotation: rotation.clone(), height } : all;
   }
 
-  /** Draws into videos. `frame` draws the camera at a point of its path; `end` restores the view. */
-  private film(width: number, height: number, ratio: number, drawings: boolean, path: (at: number) => Pose): { frame(at: number, ctx: CanvasRenderingContext2D): void; end(): void } {
+  /** Draws into videos. `frame` draws the camera at a point of its path, tilted a little by `sway`; `end` restores the view. */
+  private film(width: number, height: number, ratio: number, drawings: boolean, path: (at: number) => Pose): { frame(at: number, ctx: CanvasRenderingContext2D, sway?: [number, number]): void; end(): void } {
     const pose = this.rig.pose(), system = this.system.visible;
     const done = this.stage(ratio, drawings);
     // Shadows that stay with the parts, or they would flicker
     this.passes = 12;
     this.steady = true;
+    this.picks.visible = drawings;
     this.system.visible = false;
     this.width = width / ratio;
     this.height = height / ratio;
@@ -824,8 +824,9 @@ export class Viewer {
       this.rig.height = p.height;
     };
     return {
-      frame: (at, ctx) => {
-        go(path(at));
+      frame: (at, ctx, sway) => {
+        const p = path(at);
+        go(sway ? { ...p, rotation: p.rotation.clone().multiply(new THREE.Quaternion().setFromEuler(new THREE.Euler(sway[1], sway[0], 0))) } : p);
         this.stale = true;
         this.render();
         this.background(ctx);
@@ -1431,6 +1432,14 @@ function clear(g: THREE.Group, keep = false) {
     if (!(o instanceof THREE.Sprite) && !keep) o.geometry?.dispose();
     for (const m of [o.material].flat()) m?.dispose();
   }
+}
+
+/** Backs off, goes across and comes close again, at an even pace for the eye (van Wijk and Nuij, 2003). Share of the way and height of the picture at `t` from 0 to 1. */
+function flight(from: number, to: number, way: number, t: number): { share: number; height: number } {
+  if (way < 0.02 * Math.min(from, to)) return { share: t, height: from * (to / from) ** t };
+  const far = 1.25, f = far * far, r = (w: number, sign: number) => { const b = (to * to - from * from + sign * f * f * way * way) / (2 * w * f * way); return Math.asinh(-b); };
+  const start = r(from, 1), at = start + (r(to, -1) - start) * t;
+  return { share: (from / f / way) * (Math.cosh(start) * Math.tanh(at) - Math.sinh(start)), height: (from * Math.cosh(start)) / Math.cosh(at) };
 }
 
 /** Points already chosen, while others are still missing */

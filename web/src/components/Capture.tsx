@@ -3,7 +3,7 @@ import { useState } from 'react';
 import { locale, say, tr, type Text } from '../i18n';
 import { videoSize, type VideoOptions } from '../record';
 import * as s from '../state';
-import { stops, tourLength, tourRate, zooms, type TourOptions } from '../tour';
+import { stops, sways, tourLength, tourRate, zooms, type TourOptions } from '../tour';
 import { BrandForm } from './Brand';
 import { Menu } from './Toolbar';
 import { saveImage } from './Viewport';
@@ -73,17 +73,20 @@ function Tour() {
   const kinds: ['measurements' | 'marks' | 'memos', string][] = [['measurements', tr('Measurements', 'Maße')], ['marks', tr('Marks', 'Markierungen')], ['memos', tr('Notes', 'Notizen')]];
   const all = stops(state, tour).length, seconds = tourLength(all, tour);
   return <>
-    <p className="note">{tr('Shows one after another:', 'Zeigt nacheinander:')}</p>
+    <p className="note">{tr('Goes to one after another:', 'Fährt nacheinander zu:')}</p>
     {kinds.map(([k, name]) => { const n = count(k); return <Check key={k} name={`${name} (${n})`} on={tour[k] && n > 0} disabled={!n} set={(on) => set({ [k]: on })} />; })}
     <hr />
     <label>{tr('Time for each', 'Zeit für jedes')}
       <select value={tour.each} onChange={(e) => set({ each: Number(e.target.value) })}>{[1, 1.5, 2, 3, 5].map((n) => <option key={n} value={n}>{n.toLocaleString(locale())}{n === 1 ? tr(' second', ' Sekunde') : tr(' seconds', ' Sekunden')}</option>)}</select>
     </label>
+    <label>{tr('Show', 'Zeigen')}
+      <select value={tour.show ?? 'all'} onChange={(e) => set({ show: e.target.value as TourOptions['show'] })}><option value="all">{tr('All from the beginning', 'Alle von Anfang an')}</option><option value="grow">{tr('One after another', 'Nach und nach dazu')}</option><option value="single">{tr('Only one at a time', 'Immer nur eins')}</option></select>
+    </label>
     <label>{tr('View', 'Blick')}
       <select value={tour.camera} onChange={(e) => set({ camera: e.target.value as TourOptions['camera'] })}><option value="still">{tr('From the current direction', 'Aus aktueller Richtung')}</option><option value="follow">{tr('Turns to each place', 'Dreht zu jeder Stelle')}</option><option value="turn">{tr('Turns once all around', 'Dreht sich einmal rundum')}</option></select>
     </label>
     <Check name={tr('Zoom in on each one', 'An jede Stelle heranzoomen')} on={zooms(tour)} disabled={tour.camera === 'turn'} set={(zoom) => set({ zoom })} />
-    <Check name={tr('What has been shown stays', 'Gezeigtes bleibt stehen')} on={tour.keep} set={(keep) => set({ keep })} />
+    <Check name={tr('Part keeps moving a little', 'Teil leicht bewegen')} on={sways(tour)} disabled={tour.camera === 'turn'} set={(sway) => set({ sway })} />
     <Shape video={video} />
     <BrandForm />
     <p className="note">{all ? <>{tr(`${seconds.toFixed(0)} seconds. `, `${seconds.toFixed(0)} Sekunden. `)}{size(video, seconds, tourRate(tour))}{tr('At the end everything is shown together.', 'Am Ende ist alles zusammen zu sehen.')}</> : tr('There is nothing to show yet: first measure, mark something or pin a note.', 'Es gibt noch nichts zu zeigen: Miss zuerst etwas, markiere eine Stelle oder hefte eine Notiz an.')}</p>
