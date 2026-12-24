@@ -77,9 +77,9 @@ pub struct Reader<'a> {
 
 impl<'a> Reader<'a> {
     pub fn new(bytes: &'a [u8]) -> Result<Self> {
-        ensure!(bytes.len() >= 8 && &bytes[..4] == MAGIC, "Ungültiger Datencontainer");
+        ensure!(bytes.len() >= 8 && &bytes[..4] == MAGIC, "Invalid data container");
         let len = u32::from_le_bytes(bytes[4..8].try_into()?) as usize;
-        let header = bytes.get(8..8 + len).context("Datencontainer ist unvollständig")?;
+        let header = bytes.get(8..8 + len).context("The data container is incomplete")?;
         let mut header: Value = serde_json::from_slice(header)?;
         let blobs = match header["blobs"].take() {
             Value::Object(m) => m,
@@ -89,14 +89,14 @@ impl<'a> Reader<'a> {
     }
 
     pub fn get<T: Element>(&self, name: &str) -> Result<Vec<T>> {
-        let b = self.blobs.get(name).with_context(|| format!("Datenblock '{name}' fehlt"))?;
+        let b = self.blobs.get(name).with_context(|| format!("Data block '{name}' is missing"))?;
         ensure!(b["type"] == T::NAME, "Datenblock '{name}' hat den falschen Typ");
         let offset = b["offset"].as_u64().unwrap_or(0) as usize;
         let len = b["len"].as_u64().unwrap_or(0) as usize;
         let bytes = len
             .checked_mul(T::SIZE)
             .and_then(|n| self.data.get(offset..offset.checked_add(n)?))
-            .context("Datencontainer ist unvollständig")?;
+            .context("The data container is incomplete")?;
         Ok(bytes.chunks_exact(T::SIZE).map(T::get).collect())
     }
 }

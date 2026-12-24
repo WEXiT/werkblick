@@ -131,11 +131,12 @@ bool is_body(const TopoDS_Shape& s) {
 
 class Builder {
  public:
-  Builder(Document& out, const occ::handle<TDocStd_Document>& doc)
+  Builder(Document& out, const occ::handle<TDocStd_Document>& doc, bool german)
       : out_(out),
+        german_(german),
         shapes_(XCAFDoc_DocumentTool::ShapeTool(doc->Main())),
         colors_(XCAFDoc_DocumentTool::ColorTool(doc->Main())) {}
-  explicit Builder(Document& out) : out_(out) {}
+  Builder(Document& out, bool german) : out_(out), german_(german) {}
 
   void label(const TDF_Label& label, int parent, Color4 inherited) {
     TDF_Label target = label;
@@ -150,7 +151,7 @@ class Builder {
     const gp_Trsf loc = XCAFDoc_ShapeTool::GetLocation(label).Transformation();
 
     if (XCAFDoc_ShapeTool::IsAssembly(target)) {
-      const int id = add_node(parent, name.empty() ? "Baugruppe" : name, -1, loc, color);
+      const int id = add_node(parent, name.empty() ? word("Assembly", "Baugruppe") : name, -1, loc, color);
       Labels comps;
       XCAFDoc_ShapeTool::GetComponents(target, comps);
       for (const TDF_Label& c : comps) this->label(c, id, color);
@@ -159,7 +160,7 @@ class Builder {
     TopoDS_Shape shape = XCAFDoc_ShapeTool::GetShape(target);
     if (shape.IsNull()) return;
     collect_subshapes(target);
-    body(shape, parent, name.empty() ? "Bauteil" : name, loc, color);
+    body(shape, parent, name.empty() ? word("Part", "Bauteil") : name, loc, color);
   }
 
   // Splits multi-body compounds so that every solid can be selected on its own.
@@ -181,14 +182,14 @@ class Builder {
         int n = 0;
         for (const TopoDS_Shape& b : bodies) {
           ++n;
-          body(b, id, sub_name(b, name + " – Körper " + std::to_string(n)), gp_Trsf(), color);
+          body(b, id, sub_name(b, name + word(" – Body ", " – Körper ") + std::to_string(n)), gp_Trsf(), color);
         }
         if (!loose.empty()) {
           BRep_Builder bb;
           TopoDS_Compound rest;
           bb.MakeCompound(rest);
           for (const TopoDS_Shape& l : loose) bb.Add(rest, l);
-          leaf(rest, id, name + " – Hilfsgeometrie", gp_Trsf(), color);
+          leaf(rest, id, name + word(" – Auxiliary geometry", " – Hilfsgeometrie"), gp_Trsf(), color);
         }
         return;
       }
@@ -320,7 +321,11 @@ class Builder {
       }
   }
 
+  /// For names of parts that have none
+  const char* word(const char* english, const char* german) const { return german_ ? german : english; }
+
   Document& out_;
+  bool german_;
   occ::handle<XCAFDoc_ShapeTool> shapes_;
   occ::handle<XCAFDoc_ColorTool> colors_;
   NCollection_DataMap<TopoDS_Shape, int, TopTools_ShapeMapHasher> part_index_;
@@ -356,19 +361,19 @@ std::ifstream open_utf8(const std::string& path) {
 
 void check_status(IFSelect_ReturnStatus status, const char* format) {
   if (status == IFSelect_RetDone) return;
-  throw std::runtime_error(std::string("Die Datei ist keine lesbare ") + format + "-Datei.");
+  throw std::runtime_error(std::string("The file is not a readable ") + format + " file.");
 }
 
 }  // namespace
 
-std::unique_ptr<Document> import_document(rust::Str rpath, rust::Str rformat, const ImportOptions&) {
+std::unique_ptr<Document> import_document(rust::Str rpath, rust::Str rformat, const ImportOptions& opt) {
   const std::string path(rpath), format(rformat);
   auto out = std::make_unique<Document>();
   occ::handle<Progress> progress = new Progress();
 
   if (format == "brep") {
     std::ifstream probe = open_utf8(path);
-    if (!probe) throw std::runtime_error("Datei kann nicht geöffnet werden.");
+    if (!probe) throw std::runtime_error("The file cannot be opened.");
     char head[32] = {};
     probe.read(head, sizeof(head) - 1);
     probe.clear();
@@ -384,8 +389,8 @@ std::unique_ptr<Document> import_document(rust::Str rpath, rust::Str rformat, co
       BRep_Builder b;
       BRepTools::Read(shape, probe, b, progress->Start());
     }
-    if (shape.IsNull()) throw std::runtime_error("Die Datei ist keine lesbare BREP-Datei.");
-    Builder(*out).body(shape, -1, stem(path), gp_Trsf(), NO_COLOR);
+    if (shape.IsNull()) throw std::runtime_error("The file is not a readable BREP file.");
+    Builder(*out, opt.german).body(shape, -1, stem(path), gp_Trsf(), NO_COLOR);
   } else {
     occ::handle<TDocStd_Document> doc = new_xcaf();
     if (format == "step") {
@@ -396,21 +401,21 @@ std::unique_ptr<Document> import_document(rust::Str rpath, rust::Str rformat, co
       reader.SetPropsMode(false);
       check_status(reader.ReadFile(path.c_str()), "STEP");
       if (!reader.Transfer(doc, progress->Start()))
-        throw std::runtime_error("Die STEP-Datei enthält keine übertragbare Geometrie.");
+        throw std::runtime_error("The STEP file contains no transferable geometry.");
     } else if (format == "iges") {
       IGESCAFControl_Reader reader;
       reader.SetColorMode(true);
       reader.SetNameMode(true);
       check_status(reader.ReadFile(path.c_str()), "IGES");
       if (!reader.Transfer(doc, progress->Start()))
-        throw std::runtime_error("Die IGES-Datei enthält keine übertragbare Geometrie.");
+        throw std::runtime_error("The IGES file contains no transferable geometry.");
     } else {
       throw std::runtime_error("Unbekanntes Format: " + format);
     }
 
     Labels roots;
     XCAFDoc_DocumentTool::ShapeTool(doc->Main())->GetFreeShapes(roots);
-    Builder builder(*out, doc);
+    Builder builder(*out, doc, opt.german);
     std::vector<TDF_Label> soup;
     for (const TDF_Label& root : roots) {
       const TopoDS_Shape s = XCAFDoc_ShapeTool::GetShape(root);
@@ -421,7 +426,7 @@ std::unique_ptr<Document> import_document(rust::Str rpath, rust::Str rformat, co
     }
     if (!soup.empty()) builder.face_soup(soup, stem(path));
   }
-  if (out->parts.empty()) throw std::runtime_error("Die Datei enthält keine darstellbare Geometrie.");
+  if (out->parts.empty()) throw std::runtime_error("The file contains no geometry that can be displayed.");
   return out;
 }
 
@@ -603,7 +608,7 @@ std::unique_ptr<KernelShape> load_shape(rust::Slice<const std::uint8_t> bytes) {
   std::istringstream is(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()), std::ios::binary);
   auto k = std::make_unique<KernelShape>();
   BinTools::Read(k->shape, is);
-  if (k->shape.IsNull()) throw std::runtime_error("CAD-Körper konnte nicht geladen werden.");
+  if (k->shape.IsNull()) throw std::runtime_error("A CAD body could not be loaded.");
   TopExp::MapShapes(k->shape, TopAbs_FACE, k->faces);
   TopExp::MapShapes(k->shape, TopAbs_EDGE, k->edges);
   TopExp::MapShapes(k->shape, TopAbs_VERTEX, k->vertices);
@@ -616,7 +621,7 @@ TopoDS_Shape sub(const KernelShape& s, std::uint8_t kind, std::uint32_t index) {
   if (kind == 4) return BRepBuilderAPI_MakeVertex(gp_Pnt(0, 0, 0)).Vertex();
   const ShapeMap* m = kind == 0 ? &s.faces : kind == 1 ? &s.edges : kind == 2 ? &s.vertices : nullptr;
   if (!m) return s.shape;
-  if (index >= std::uint32_t(m->Extent())) throw std::out_of_range("Geometrieelement existiert nicht.");
+  if (index >= std::uint32_t(m->Extent())) throw std::out_of_range("The geometry element does not exist.");
   return (*m)(int(index) + 1);
 }
 
@@ -846,7 +851,7 @@ Distance min_distance(const KernelShape& a, std::uint8_t ka, std::uint32_t ia, c
   d.LoadS1(sa);
   d.LoadS2(sb);
   if (!d.Perform() || !d.IsDone() || d.NbSolution() < 1)
-    throw std::runtime_error("Der Abstand konnte nicht berechnet werden.");
+    throw std::runtime_error("The distance could not be calculated.");
   Distance r;
   r.value = d.Value();
   r.p1 = arr(d.PointOnShape1(1));
@@ -920,12 +925,12 @@ std::unique_ptr<Document> document_from_shapes(rust::Slice<const std::uint8_t> b
                                                rust::Slice<const std::uint64_t> ranges) {
   auto out = std::make_unique<Document>();
   for (std::size_t i = 0; i + 1 < ranges.size(); i += 2) {
-    if (ranges[i] + ranges[i + 1] > bytes.size()) throw std::runtime_error("CAD-Körper fehlt.");
+    if (ranges[i] + ranges[i + 1] > bytes.size()) throw std::runtime_error("CAD body missing.");
     std::istringstream is(std::string(reinterpret_cast<const char*>(bytes.data()) + ranges[i], ranges[i + 1]),
                           std::ios::binary);
     PartData data;
     BinTools::Read(data.shape, is);
-    if (data.shape.IsNull()) throw std::runtime_error("CAD-Körper konnte nicht geladen werden.");
+    if (data.shape.IsNull()) throw std::runtime_error("A CAD body could not be loaded.");
     out->parts.push_back(data);
   }
   return out;
@@ -1009,7 +1014,7 @@ struct Exporter::State {
   std::vector<TDF_Label> labels;
 
   std::uint32_t add(const TDF_Label& l, rust::Str name) {
-    if (l.IsNull()) throw std::runtime_error("Ein Bauteil kann nicht gespeichert werden.");
+    if (l.IsNull()) throw std::runtime_error("A part cannot be saved.");
     TDataStd_Name::Set(l, TCollection_ExtendedString(std::string(name).c_str(), true));
     labels.push_back(l);
     return std::uint32_t(labels.size() - 1);
@@ -1042,7 +1047,7 @@ std::uint32_t Exporter::add_brep(rust::Slice<const std::uint8_t> bytes, const Xf
   std::istringstream is(std::string(reinterpret_cast<const char*>(bytes.data()), bytes.size()), std::ios::binary);
   TopoDS_Shape shape;
   BinTools::Read(shape, is);
-  if (shape.IsNull()) throw std::runtime_error("CAD-Körper konnte nicht geladen werden.");
+  if (shape.IsNull()) throw std::runtime_error("A CAD body could not be loaded.");
   shape = placed(shape, xf);
   ShapeMap map;
   TopExp::MapShapes(shape, TopAbs_FACE, map);
@@ -1100,7 +1105,7 @@ void Exporter::write(rust::Str rformat, rust::Str rpath) {
     for (const TDF_Label& l : roots) b.Add(all, one = XCAFDoc_ShapeTool::GetShape(l));
     ok = BRepTools::Write(roots.Length() == 1 ? one : TopoDS_Shape(all), path.c_str());
   }
-  if (!ok) throw std::runtime_error("Das Modell kann in diesem Format nicht gespeichert werden.");
+  if (!ok) throw std::runtime_error("The model cannot be saved in this format.");
 }
 
 // ------------------------------------------------------------------ fixtures

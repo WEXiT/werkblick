@@ -2,9 +2,8 @@
 // arrows on the screen, in photos and in videos.
 
 import type { Pick, Vec3 } from './api';
-import { formatPoint, type Units } from './format';
 import { offsets } from './labels';
-import { drawing, mainText, type Measurement } from './measure';
+import { drawing, shownText, type Measurement } from './measure';
 import type { useStore } from './state';
 import { keyOf } from './viewer/model';
 import type { Viewer } from './viewer/viewer';
@@ -18,16 +17,15 @@ export interface Note {
   side?: Vec3;
 }
 
-export const labelText = (m: Measurement, u: Units) => (m.text ? formatPoint(m.anchor, u) : mainText(m, u));
 /** Hidden measurements still appear while they are the active one. */
 export const isShown = (m: Measurement, active: string | null) => !m.hidden || m.id === active;
 
-export function notes({ measurements, marks, memos, editing, tags, active, settings, hidden }: State): Note[] {
+export function notes({ measurements, marks, memos, editing, tags, active, settings, hidden, frame }: State): Note[] {
   const byId = new Map(tags.map((t) => [t.id, t]));
   return [
     ...measurements.filter((m) => isShown(m, active)).map((m) => {
       const { anchor, arc, lines: [first] } = drawing(m, settings);
-      return { id: m.id, kind: 'measurement' as const, anchor, text: labelText(m, settings), from: arc?.center, beside: first?.length === 2 ? first as [Vec3, Vec3] : undefined };
+      return { id: m.id, kind: 'measurement' as const, anchor, text: shownText(m, settings, frame), from: arc?.center, beside: first?.length === 2 ? first as [Vec3, Vec3] : undefined };
     }),
     ...marks.flatMap((m): Note[] => {
       const t = byId.get(m.tag), own = m.text ?? '';

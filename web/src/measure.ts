@@ -1,22 +1,25 @@
 // Turns server answers into displayable measurements.
 
 import { api } from '#backend';
-import type { Entity, Pick, Span, Vec3 } from './api';
-import { describe, format, isFull, type Quantity, type Units } from './format';
+import type { Entity, NodeRef, Pick, Span, Vec3 } from './api';
+import { describe, format, formatPoint, isFull, type Quantity, type Units } from './format';
+import { along as partsOf, centreOf, FILE, inside, type Frame } from './frame';
 import { onArc, type Arc } from './viewer/dimension';
 import type { PickFilter } from './viewer/picking';
+import { alike, blend, say, tr, type Text } from './i18n';
+import { add, cross, dot, heart, len, mid, sub, unit } from './vectors';
 
-export type Tool = 'select' | 'element' | 'distance' | 'angle' | 'angle3' | 'circle3' | 'point' | 'wall' | 'sum' | 'tag' | 'note' | 'paint' | 'decal' | 'move';
+export type Tool = 'select' | 'element' | 'distance' | 'angle' | 'angle3' | 'circle3' | 'point' | 'wall' | 'sum' | 'tag' | 'note' | 'paint' | 'decal' | 'move' | 'center' | 'frame';
 
-export interface Row { label: string; value: number; quantity: Quantity }
+export interface Row { label: Text; value: number; quantity: Quantity }
 /** What belongs to a value in the model */
 interface Shape { lines: Vec3[][]; anchor: Vec3; guides?: Vec3[][]; arc?: Arc }
 /** One way to read a distance (shortest, perpendicular, between axes …) or an angle. */
-export interface Variant extends Shape { name: string; value: number; /** Follows one coordinate axis only */ axis?: boolean }
+export interface Variant extends Shape { name: Text; value: number; /** Follows one coordinate axis only */ axis?: boolean; /** What belongs to this way only */ points?: Vec3[]; rows?: Row[] }
 export interface Measurement {
-  id: string; tool: Tool; title: string; exact: boolean;
+  id: string; tool: Tool; title: Text; exact: boolean;
   /** With `radius` set, the user's choice of Ø or R decides about the value. */
-  main: { prefix: string; value: number; quantity: Quantity; radius?: number };
+  main: { prefix: Text; value: number; quantity: Quantity; radius?: number };
   /** Second line in lists, such as the depth of a bore */
   sub?: Row;
   text?: string; // replaces `main` in labels (coordinates)
@@ -29,12 +32,14 @@ export interface Measurement {
   guides?: Vec3[][];
   arc?: Arc;
   picks: Pick[]; hidden?: boolean;
+  /** Centre finder: all parts that belong together */
+  nodes?: NodeRef[];
 }
 
 export function mainText(m: Measurement, u: Units): string {
   const { prefix, value, quantity, radius } = m.main;
-  if (radius === undefined) return prefix + format(value, quantity, u);
-  return `${prefix}${u.radius ? 'R ' : 'Ø '}${format(u.radius ? radius : radius * 2, 'length', u)}`;
+  if (radius === undefined) return say(prefix) + format(value, quantity, u);
+  return `${say(prefix)}${u.radius ? 'R ' : 'Ø '}${format(u.radius ? radius : radius * 2, 'length', u)}`;
 }
 
 /** What is drawn in the model, depending on the choice of Ø or R. */
@@ -46,33 +51,32 @@ export function drawing(m: Measurement, u: Units): Pick3 {
 }
 type Pick3 = { lines: Vec3[][]; points: Vec3[]; guides?: Vec3[][]; arc?: Arc; anchor: Vec3 };
 
-export const TOOLS: Record<Exclude<Tool, 'select'>, { name: string; hint: string[]; filters: PickFilter[]; key: string; picks: number }> = {
-  distance: { name: 'Abstand', hint: ['Erste Stelle anklicken', 'Jetzt die zweite Stelle anklicken'], filters: ['auto', 'face', 'edge', 'point'], key: 'D', picks: 2 },
-  element: { name: 'Loch / Länge', hint: ['Loch, Kante oder Fläche anklicken'], filters: ['auto', 'face', 'edge'], key: 'E', picks: 1 },
-  angle: { name: 'Winkel', hint: ['Erste Fläche oder gerade Kante anklicken', 'Jetzt die zweite Fläche oder Kante anklicken'], filters: ['auto', 'face', 'edge'], key: 'W', picks: 2 },
-  angle3: { name: 'Winkel 3 Punkte', hint: ['Punkt auf dem ersten Schenkel anklicken', 'Jetzt den Scheitelpunkt anklicken', 'Jetzt einen Punkt auf dem zweiten Schenkel anklicken'], filters: ['point'], key: 'Q', picks: 3 },
-  circle3: { name: 'Kreis 3 Punkte', hint: ['Ersten Punkt auf dem Kreis anklicken', 'Jetzt den zweiten Punkt anklicken', 'Jetzt den dritten Punkt anklicken'], filters: ['point'], key: 'K', picks: 3 },
-  wall: { name: 'Wandstärke', hint: ['Erste Seite der Wand anklicken', 'Jetzt die gegenüberliegende Seite anklicken'], filters: ['face'], key: 'T', picks: 2 },
-  point: { name: 'Koordinate', hint: ['Punkt anklicken'], filters: ['point'], key: 'P', picks: 1 },
-  sum: { name: 'Summe', hint: ['Kanten oder Flächen nacheinander anklicken, dann Enter drücken'], filters: ['edge', 'face'], key: 'U', picks: Infinity },
-  tag: { name: 'Markieren', hint: ['Stellen anklicken, um sie zu markieren'], filters: ['auto', 'face', 'edge', 'point'], key: 'G', picks: 1 },
-  paint: { name: 'Farbe', hint: ['Zum Einfärben anklicken'], filters: ['face'], key: 'L', picks: 1 },
-  decal: { name: 'Logo / Text', hint: ['Stelle am Bauteil anklicken'], filters: ['face'], key: 'X', picks: 1 },
-  move: { name: 'Verschieben', hint: ['Teil anfassen und ziehen'], filters: ['face'], key: 'Y', picks: Infinity },
-  note: { name: 'Notiz', hint: ['Stelle anklicken, an der die Notiz stehen soll'], filters: ['auto', 'face', 'edge', 'point'], key: 'N', picks: 1 },
+/** Coordinates, for points, or the value */
+export const shownText = (m: Measurement, u: Units, f: Frame): string => (m.text ? formatPoint(inside(m.anchor, f), u) : mainText(m, u));
+
+export const TOOLS: Record<Exclude<Tool, 'select'>, { name: Text; hint: Text[]; filters: PickFilter[]; key: string; picks: number }> = {
+  distance: { name: ['Distance', 'Abstand'], hint: [['Click the first place', 'Erste Stelle anklicken'], ['Now click the second place', 'Jetzt die zweite Stelle anklicken']], filters: ['auto', 'face', 'edge', 'point'], key: 'D', picks: 2 },
+  element: { name: ['Hole / length', 'Loch / Länge'], hint: [['Click a hole, an edge or a face', 'Loch, Kante oder Fläche anklicken']], filters: ['auto', 'face', 'edge'], key: 'E', picks: 1 },
+  angle: { name: ['Angle', 'Winkel'], hint: [['Click the first face or straight edge', 'Erste Fläche oder gerade Kante anklicken'], ['Now click the second face or edge', 'Jetzt die zweite Fläche oder Kante anklicken']], filters: ['auto', 'face', 'edge'], key: 'W', picks: 2 },
+  angle3: { name: ['Angle, 3 points', 'Winkel 3 Punkte'], hint: [['Click a point on the first leg', 'Punkt auf dem ersten Schenkel anklicken'], ['Now click the vertex', 'Jetzt den Scheitelpunkt anklicken'], ['Now click a point on the second leg', 'Jetzt einen Punkt auf dem zweiten Schenkel anklicken']], filters: ['point'], key: 'Q', picks: 3 },
+  circle3: { name: ['Circle, 3 points', 'Kreis 3 Punkte'], hint: [['Click the first point on the circle', 'Ersten Punkt auf dem Kreis anklicken'], ['Now click the second point', 'Jetzt den zweiten Punkt anklicken'], ['Now click the third point', 'Jetzt den dritten Punkt anklicken']], filters: ['point'], key: 'K', picks: 3 },
+  wall: { name: ['Wall', 'Wandstärke'], hint: [['Click the first side of the wall', 'Erste Seite der Wand anklicken'], ['Now click the opposite side', 'Jetzt die gegenüberliegende Seite anklicken']], filters: ['face'], key: 'T', picks: 2 },
+  point: { name: ['Coordinate', 'Koordinate'], hint: [['Click a point', 'Punkt anklicken']], filters: ['point'], key: 'P', picks: 1 },
+  sum: { name: ['Sum', 'Summe'], hint: [['Click edges or faces one after another, then press Enter', 'Kanten oder Flächen nacheinander anklicken, dann Enter drücken']], filters: ['edge', 'face'], key: 'U', picks: Infinity },
+  tag: { name: ['Mark', 'Markieren'], hint: [['Click places to mark them', 'Stellen anklicken, um sie zu markieren']], filters: ['auto', 'face', 'edge', 'point'], key: 'G', picks: 1 },
+  paint: { name: ['Colour', 'Farbe'], hint: [['Click to colour', 'Zum Einfärben anklicken']], filters: ['face'], key: 'L', picks: 1 },
+  decal: { name: ['Logo / text', 'Logo / Text'], hint: [['Click a place on the part', 'Stelle am Bauteil anklicken']], filters: ['face'], key: 'X', picks: 1 },
+  move: { name: ['Move', 'Verschieben'], hint: [['Take hold of a part and drag it', 'Teil anfassen und ziehen']], filters: ['face'], key: 'Y', picks: Infinity },
+  center: { name: ['Centre finder', 'Mittelpunktfinder'], hint: [['Click a part to find its centre', 'Bauteil anklicken, um seinen Mittelpunkt zu finden']], filters: ['auto'], key: 'Z', picks: 1 },
+  // Its steps depend on the method, see `frame.ts`.
+  frame: { name: ['Coordinate system', 'Koordinatensystem'], hint: [''], filters: ['auto', 'face', 'edge', 'point'], key: 'J', picks: Infinity },
+  note: { name: ['Note', 'Notiz'], hint: [['Click the place where the note belongs', 'Stelle anklicken, an der die Notiz stehen soll']], filters: ['auto', 'face', 'edge', 'point'], key: 'N', picks: 1 },
 };
 
 const PI = Math.PI;
 let counter = 0;
-const add = (a: Vec3, b: Vec3, s = 1): Vec3 => [a[0] + b[0] * s, a[1] + b[1] * s, a[2] + b[2] * s];
-const mid = (a: Vec3, b: Vec3): Vec3 => [(a[0] + b[0]) / 2, (a[1] + b[1]) / 2, (a[2] + b[2]) / 2];
-const sub = (a: Vec3, b: Vec3): Vec3 => add(a, b, -1);
-const len = (a: Vec3) => Math.hypot(...a);
-const dot = (a: Vec3, b: Vec3) => a[0] * b[0] + a[1] * b[1] + a[2] * b[2];
-const unit = (a: Vec3): Vec3 => { const l = len(a) || 1; return [a[0] / l, a[1] / l, a[2] / l]; };
-const cross = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
 
-function create(tool: Tool, title: string, m: Partial<Measurement> & Pick2): Measurement {
+function create(tool: Tool, title: Text, m: Partial<Measurement> & Pick2): Measurement {
   return { id: `m${Date.now().toString(36)}${(++counter).toString(36)}`, tool, title, rows: [], variants: [], variant: 0, lines: [], points: [], ...m };
 }
 type Pick2 = { exact: boolean; main: Measurement['main']; anchor: Vec3; picks: Pick[] };
@@ -95,127 +99,132 @@ function entity(p: Pick): Promise<Entity> {
 export const forget = () => known.clear();
 
 /** What a click on this element will show. */
-export const preview = async (p: Pick): Promise<Measurement> => element(p, await entity(p));
+export const preview = async (p: Pick, f: Frame): Promise<Measurement> => element(p, await entity(p), f);
 
-export async function measure(tool: Tool, picks: Pick[]): Promise<Measurement> {
+/** `f` is the coordinate system the coordinates are for, `nodes` the parts the centre finder takes together. */
+export async function measure(tool: Tool, picks: Pick[], f: Frame, nodes?: NodeRef[]): Promise<Measurement> {
   switch (tool) {
-    case 'element': return element(picks[0], await entity(picks[0]));
-    case 'point': return coordinate(picks[0], await entity(picks[0]));
-    case 'distance': return distance(picks);
+    case 'element': return element(picks[0], await entity(picks[0]), f);
+    case 'point': return coordinate(picks[0], await entity(picks[0]), f);
+    case 'distance': return distance(picks, f);
     case 'angle': return angle(picks);
-    case 'angle3': case 'circle3': return threePoints(tool, picks);
+    case 'angle3': case 'circle3': return threePoints(tool, picks, f);
     case 'wall': return wall(picks);
-    default: throw new Error('Kein Messwerkzeug aktiv');
+    case 'center': return center(picks[0], nodes ?? [{ doc: picks[0].doc, node: picks[0].node }], f);
+    default: throw new Error('No measuring tool');
   }
 }
 
-function coordinate(p: Pick, e: Entity): Measurement {
-  return create('point', 'Koordinate', {
-    exact: e.exact, main: { prefix: '', value: 0, quantity: 'length' }, text: 'xyz', anchor: e.point, picks: [p], points: [e.point],
-    rows: e.point.map((v, i) => ({ label: 'XYZ'[i], value: v, quantity: 'length' })),
+const xyz = (p: Vec3, f: Frame, label: (axis: string) => Text = (a) => a): Row[] => inside(p, f).map((value, i) => ({ label: label('XYZ'[i]), value, quantity: 'length' }));
+const centre = (a: string): Text => [`Centre ${a}`, `Mittelpunkt ${a}`];
+
+function coordinate(p: Pick, e: Entity, f: Frame): Measurement {
+  const at = heart(e);
+  return create('point', ['Coordinate', 'Koordinate'], {
+    exact: e.exact, main: { prefix: '', value: 0, quantity: 'length' }, text: 'xyz', anchor: at, picks: [p], points: [at],
+    rows: xyz(at, f),
   });
 }
 
-function element(p: Pick, e: Entity): Measurement {
-  if (e.geometry === 'vertex' || e.geometry === 'point') return coordinate(p, e);
+function element(p: Pick, e: Entity, f: Frame): Measurement {
+  if (e.geometry === 'vertex' || e.geometry === 'point') return coordinate(p, e, f);
   const rows: Row[] = [];
-  const row = (label: string, value: number | null, quantity: Quantity) => { if (value !== null) rows.push({ label, value, quantity }); };
+  const row = (label: Text, value: number | null, quantity: Quantity) => { if (value !== null) rows.push({ label, value, quantity }); };
   let main: Measurement['main'];
   let points: Vec3[] = [], circle: Measurement['round'];
   const round = e.radius !== null && ['cylinder', 'circle', 'sphere'].includes(e.geometry);
   if (round) {
     main = { prefix: '', value: e.radius! * 2, quantity: 'length', radius: e.radius! };
-    row('Durchmesser', e.radius! * 2, 'length');
-    row('Radius', e.radius, 'length');
+    row(['Diameter', 'Durchmesser'], e.radius! * 2, 'length');
+    row(['Radius', 'Radius'], e.radius, 'length');
   } else if (e.length !== null) main = { prefix: 'L ', value: e.length, quantity: 'length' };
   else main = { prefix: 'A ', value: e.area ?? 0, quantity: 'area' };
   if (e.geometry === 'cone') {
-    row('Kegelwinkel', e.angle === null ? null : e.angle * 2, 'angle');
-    row('Durchmesser 1', e.radius! * 2, 'length');
-    row('Durchmesser 2', e.radius2! * 2, 'length');
+    row(['Cone angle', 'Kegelwinkel'], e.angle === null ? null : e.angle * 2, 'angle');
+    row(['Diameter 1', 'Durchmesser 1'], e.radius! * 2, 'length');
+    row(['Diameter 2', 'Durchmesser 2'], e.radius2! * 2, 'length');
   }
-  if (e.geometry === 'torus') { row('Großer Radius', e.radius, 'length'); row('Kleiner Radius', e.radius2, 'length'); }
-  if (e.geometry === 'ellipse') { row('Große Halbachse', e.radius, 'length'); row('Kleine Halbachse', e.radius2, 'length'); }
-  row(e.geometry === 'cylinder' && e.is_hole ? 'Tiefe' : 'Höhe', e.axial_length, 'length');
-  if (round && !isFull(e)) row('Öffnungswinkel', e.angle, 'angle');
-  row(e.geometry === 'circle' && !isFull(e) ? 'Bogenlänge' : 'Länge', e.length, 'length');
-  row('Fläche', e.area, 'area');
-  row('Umfang der Fläche', e.perimeter, 'length');
+  if (e.geometry === 'torus') { row(['Major radius', 'Großer Radius'], e.radius, 'length'); row(['Minor radius', 'Kleiner Radius'], e.radius2, 'length'); }
+  if (e.geometry === 'ellipse') { row(['Major semi-axis', 'Große Halbachse'], e.radius, 'length'); row(['Minor semi-axis', 'Kleine Halbachse'], e.radius2, 'length'); }
+  row(e.geometry === 'cylinder' && e.is_hole ? ['Depth', 'Tiefe'] : ['Height', 'Höhe'], e.axial_length, 'length');
+  if (round && !isFull(e)) row(['Opening angle', 'Öffnungswinkel'], e.angle, 'angle');
+  row(e.geometry === 'circle' && !isFull(e) ? ['Arc length', 'Bogenlänge'] : ['Length', 'Länge'], e.length, 'length');
+  row(['Area', 'Fläche'], e.area, 'area');
+  row(['Perimeter of the face', 'Umfang der Fläche'], e.perimeter, 'length');
   if (round) {
-    const c = e.point;
-    c.forEach((v, i) => row(`Mittelpunkt ${'XYZ'[i]}`, v, 'length'));
+    const c = heart(e);
+    rows.push(...xyz(c, f, centre));
     // Level with the click, at right angles to the axis
     const t = sub(p.point, c), d = e.geometry === 'sphere' ? null : e.direction;
     const center = d ? add(c, d, dot(t, d)) : c;
     circle = { center, rim: add(center, unit(sub(p.point, center)), e.radius!), label: 'rim' };
   } else if (e.start && e.end) points = [e.start, e.end];
   return create('element', describe(e), { exact: e.exact, main, rows, points, round: circle, anchor: p.point, picks: [p],
-    sub: e.geometry === 'cylinder' && e.axial_length !== null ? { label: e.is_hole ? 'Tiefe' : 'Höhe', value: e.axial_length, quantity: 'length' } : undefined });
+    sub: e.geometry === 'cylinder' && e.axial_length !== null ? { label: e.is_hole ? ['Depth', 'Tiefe'] : ['Height', 'Höhe'], value: e.axial_length, quantity: 'length' } : undefined });
 }
 
-async function distance(picks: Pick[]): Promise<Measurement> {
+async function distance(picks: Pick[], f: Frame): Promise<Measurement> {
   const r = await api.pair(picks[0], picks[1]);
   const variants: Variant[] = [];
-  const put = (name: string, span: Span | null, guides?: Vec3[][]) => { if (span) variants.push(along(name, span, guides)); };
+  const put = (name: Text, span: Span | null, guides?: Vec3[][]) => { if (span) variants.push(along(name, span, guides)); };
   const edges = r.a.geometry === 'line' && r.b.geometry === 'line' && r.relation.angle! < 1e-4;
   if (edges) {
     // Where the user clicked, unless the edges do not lie side by side there
     const d = r.b.direction!, a = picks[0].point, b = add(r.b.point, d, dot(sub(a, r.b.point), d)), span = { value: r.relation.axis_distance!.value, a, b };
-    if (r.minimum && r.minimum.value > span.value * (1 + 1e-6) + 1e-9) put('Kürzester Abstand', r.minimum);
-    put(variants.length ? 'Senkrechter Abstand' : 'Abstand', span, [[b, picks[1].point]]);
-  } else put('Kürzester Abstand', r.minimum);
+    if (r.minimum && r.minimum.value > span.value * (1 + 1e-6) + 1e-9) put(['Shortest distance', 'Kürzester Abstand'], r.minimum);
+    put(variants.length ? ['Perpendicular distance', 'Senkrechter Abstand'] : ['Distance', 'Abstand'], span, [[b, picks[1].point]]);
+  } else put(['Shortest distance', 'Kürzester Abstand'], r.minimum);
   // Where the user clicked, not somewhere on the face
   const n = r.relation.normal_distance, flat = r.a.geometry === 'plane' ? 0 : 1, other = [r.b, r.a][flat];
   if (n && r.relation.parallel && ['plane', 'line'].includes(other.geometry)) {
     const [from, to] = other.geometry === 'plane' ? [0, 1] : [1 - flat, flat];
     const a = picks[from].point, b = foot(a, [r.a, r.b][to]);
-    put('Senkrechter Abstand', { value: n.value, a, b }, [[b, picks[to].point]]);
-  } else put('Senkrechter Abstand', n);
-  if (!edges) put('Achsabstand', r.relation.axis_distance);
-  put('Mittelpunktabstand', r.relation.center_distance);
-  if (!variants.length) throw new Error('Zwischen diesen Elementen lässt sich kein Abstand bestimmen.');
+    put(['Perpendicular distance', 'Senkrechter Abstand'], { value: n.value, a, b }, [[b, picks[to].point]]);
+  } else put(['Perpendicular distance', 'Senkrechter Abstand'], n);
+  if (!edges) put(['Distance between axes', 'Achsabstand'], r.relation.axis_distance);
+  put(['Distance between centres', 'Mittelpunktabstand'], r.relation.center_distance);
+  if (!variants.length) throw new Error(tr('No distance can be determined between these elements.', 'Zwischen diesen Elementen lässt sich kein Abstand bestimmen.'));
   const round = (e: Entity) => ['cylinder', 'circle', 'cone', 'torus'].includes(e.geometry);
   // The reading an engineer usually wants for this pair of elements
-  const wanted = round(r.a) && round(r.b) && r.relation.parallel ? 'Achsabstand'
-    : round(r.a) && round(r.b) && r.relation.center_distance ? 'Mittelpunktabstand'
-    : r.a.geometry === 'plane' && r.b.geometry === 'plane' && r.relation.parallel ? 'Senkrechter Abstand' : 'Kürzester Abstand';
-  const variant = Math.max(0, variants.findIndex((v) => v.name === wanted));
+  const wanted: Text = round(r.a) && round(r.b) && r.relation.parallel ? ['Distance between axes', 'Achsabstand']
+    : round(r.a) && round(r.b) && r.relation.center_distance ? ['Distance between centres', 'Mittelpunktabstand']
+    : r.a.geometry === 'plane' && r.b.geometry === 'plane' && r.relation.parallel ? ['Perpendicular distance', 'Senkrechter Abstand'] : ['Shortest distance', 'Kürzester Abstand'];
+  const variant = Math.max(0, variants.findIndex((v) => alike(v.name, wanted)));
   // The same span along one coordinate axis only
-  const [a, b] = variants[variant].lines[0], parts = sub(b, a), size = len(parts);
+  const [a, b] = variants[variant].lines[0], parts = partsOf(sub(b, a), f), size = len(parts);
   if (parts.filter((v) => Math.abs(v) > 1e-6 * size).length > 1) parts.forEach((v, i) => {
     if (Math.abs(v) > 1e-6 * size) {
-      const end = a.map((x, k) => (k === i ? b[k] : x)) as Vec3;
-      variants.push({ ...along(`Nur in ${'XYZ'[i]}`, { value: Math.abs(v), a, b: end }, [[end, b]]), axis: true });
+      variants.push({ ...along([`Only in ${'XYZ'[i]}`, `Nur in ${'XYZ'[i]}`], { value: Math.abs(v), a, b: add(a, f.axes[i], v) }, [[add(a, f.axes[i], v), b]]), axis: true });
     }
   });
   const rows: Row[] = [];
-  if (r.relation.angle !== null) rows.push({ label: 'Winkel', value: r.relation.angle, quantity: 'angle' });
-  return withVariant(create('distance', `${describe(r.a)} – ${describe(r.b)}`, {
+  if (r.relation.angle !== null) rows.push({ label: ['Angle', 'Winkel'], value: r.relation.angle, quantity: 'angle' });
+  return withVariant(create('distance', blend(describe(r.a), ' – ', describe(r.b)), {
     exact: r.exact, main: { prefix: '', value: 0, quantity: 'length' }, rows, variants, anchor: [0, 0, 0], picks,
   }), variant);
 }
 
-const along = (name: string, { value, a, b }: Span, guides?: Vec3[][]): Variant => ({ name, value, lines: [[a, b]], guides, anchor: mid(a, b) });
+const along = (name: Text, { value, a, b }: Span, guides?: Vec3[][]): Variant => ({ name, value, lines: [[a, b]], guides, anchor: mid(a, b) });
 /** Foot of the perpendicular from `p` onto a plane */
 const foot = (p: Vec3, plane: Entity): Vec3 => add(p, plane.direction!, -dot(sub(p, plane.point), plane.direction!));
 
 export function withVariant(m: Measurement, variant: number): Measurement {
-  const { value, lines, guides, arc, anchor } = m.variants[variant];
-  return { ...m, variant, main: { ...m.main, value }, lines, guides, arc, anchor, points: [] };
+  const { value, lines, guides, arc, anchor, points = [], rows = m.rows } = m.variants[variant];
+  return { ...m, variant, main: { ...m.main, value }, lines, guides, arc, anchor, points, rows };
 }
 
-/** The same measurement after its parts, and with them its picks, have moved. */
-export async function repeat(m: Measurement): Promise<Measurement> {
+/** The same measurement after its parts, and with them its picks, have moved, or in another coordinate system. */
+export async function repeat(m: Measurement, f: Frame): Promise<Measurement> {
   if (m.tool === 'sum') return { ...m, anchor: m.picks[m.picks.length - 1].point };
-  const next = await measure(m.tool, m.picks), i = next.variants.findIndex((v) => v.name === m.variants[m.variant]?.name);
+  const next = await measure(m.tool, m.picks, f, m.nodes), old = m.variants[m.variant]?.name, i = old === undefined ? -1 : next.variants.findIndex((v) => alike(v.name, old));
   return i >= 0 && i !== next.variant ? withVariant(next, i) : next;
 }
 
 /** ΔX/ΔY/ΔZ of the active distance reading. */
-export function deltas(m: Measurement): Row[] {
+export function deltas(m: Measurement, f: Frame): Row[] {
   if (m.tool !== 'distance' || m.variants.some((v) => v.axis)) return [];
   const [a, b] = m.variants[m.variant].lines[0];
-  return sub(b, a).map((v, i) => ({ label: `Δ${'XYZ'[i]}`, value: Math.abs(v), quantity: 'length' }));
+  return partsOf(sub(b, a), f).map((v, i) => ({ label: `Δ${'XYZ'[i]}`, value: Math.abs(v), quantity: 'length' }));
 }
 
 const FLAT = PI / 360; // below half a degree the legs meet too far away to be drawn
@@ -223,16 +232,16 @@ const FLAT = PI / 360; // below half a degree the legs meet too far away to be d
 async function angle(picks: Pick[]): Promise<Measurement> {
   const r = await api.pair(picks[0], picks[1]);
   const a = r.relation.angle;
-  if (a === null) throw new Error('Für einen Winkel bitte ebene Flächen, gerade Kanten, Bohrungen oder Kreise wählen.');
-  const m = create('angle', `${describe(r.a)} – ${describe(r.b)}`, {
+  if (a === null) throw new Error(tr('For an angle please choose flat faces, straight edges, holes or circles.', 'Für einen Winkel bitte ebene Flächen, gerade Kanten, Bohrungen oder Kreise wählen.'));
+  const m = create('angle', blend(describe(r.a), ' – ', describe(r.b)), {
     exact: r.a.exact && r.b.exact, main: { prefix: '∠ ', value: a, quantity: 'angle' }, picks, anchor: mid(picks[0].point, picks[1].point),
   });
   const [p, q] = [picks[0].point, picks[1].point];
-  if (a < FLAT) return { ...m, guides: [[p, q]], rows: [{ label: 'Winkel', value: a, quantity: 'angle' }] };
+  if (a < FLAT) return { ...m, guides: [[p, q]], rows: [{ label: ['Angle', 'Winkel'], value: a, quantity: 'angle' }] };
   const { apex, legs: [u, w], reach, guides } = corner(r.a, r.b, p, q);
   // Between the clicked sides first, then with the second side extended beyond the apex
   const between = dot(u, w) < 0 ? PI - a : a;
-  return withVariant({ ...m, variants: [opened('Winkel', between, apex, u, w, reach, guides), opened('Ergänzungswinkel', PI - between, apex, u, add([0, 0, 0], w, -1), reach, guides)] }, 0);
+  return withVariant({ ...m, variants: [opened(['Angle', 'Winkel'], between, apex, u, w, reach, guides), opened(['Supplementary angle', 'Ergänzungswinkel'], PI - between, apex, u, add([0, 0, 0], w, -1), reach, guides)] }, 0);
 }
 
 /** Where two elements meet and which way they run from there towards the clicked points. */
@@ -268,36 +277,36 @@ function corner(a: Entity, b: Entity, p: Vec3, q: Vec3): { apex: Vec3; legs: [Ve
   return { apex, legs: [first, last], reach: [ra, rb], guides };
 }
 
-function opened(name: string, value: number, apex: Vec3, u: Vec3, w: Vec3, [ra, rb]: [number, number], more: Vec3[][]): Variant {
+function opened(name: Text, value: number, apex: Vec3, u: Vec3, w: Vec3, [ra, rb]: [number, number], more: Vec3[][]): Variant {
   const small = Math.min(ra, rb), large = Math.max(ra, rb);
   const radius = small > large * 0.02 ? Math.min(Math.sqrt(small * large), 3 * small) : large * 0.3 || 1;
   const arc: Arc = { center: apex, u, v: unit(add(w, u, -dot(u, w))), radius, angle: value };
   return { name, value, lines: [], arc, anchor: onArc(arc, value / 2), guides: [[apex, add(apex, u, radius * 1.2)], [apex, add(apex, w, radius * 1.2)], ...more] };
 }
 
-async function threePoints(tool: 'angle3' | 'circle3', picks: Pick[]): Promise<Measurement> {
+async function threePoints(tool: 'angle3' | 'circle3', picks: Pick[], f: Frame): Promise<Measurement> {
   const r = await api.points(picks);
   const [a, b, c] = r.points;
   if (tool === 'angle3') {
-    if (r.angle === null) throw new Error('Die Punkte müssen verschieden sein.');
+    if (r.angle === null) throw new Error(tr('The points must be different.', 'Die Punkte müssen verschieden sein.'));
     const u = unit(sub(a, b)), w = sub(c, b);
     const arc: Arc = { center: b, u, v: unit(add(w, u, -dot(u, w))), radius: Math.min(len(sub(a, b)), len(w)) * 0.5, angle: r.angle };
-    return create('angle3', 'Winkel über drei Punkte', {
+    return create('angle3', ['Angle through three points', 'Winkel über drei Punkte'], {
       exact: r.exact, main: { prefix: '∠ ', value: r.angle, quantity: 'angle' }, picks,
-      rows: [{ label: 'Winkel', value: r.angle, quantity: 'angle' }, { label: 'Außenwinkel', value: 2 * PI - r.angle, quantity: 'angle' }],
+      rows: [{ label: ['Angle', 'Winkel'], value: r.angle, quantity: 'angle' }, { label: ['Outer angle', 'Außenwinkel'], value: 2 * PI - r.angle, quantity: 'angle' }],
       lines: [], guides: [[a, b, c]], arc: r.angle > FLAT ? arc : undefined, points: [a, b, c], anchor: onArc(arc, r.angle / 2),
     });
   }
-  if (!r.circle) throw new Error('Die drei Punkte liegen auf einer Geraden.');
+  if (!r.circle) throw new Error(tr('The three points lie on a straight line.', 'Die drei Punkte liegen auf einer Geraden.'));
   const { center, radius } = r.circle;
   const u = unit(sub(a, center)), v = cross(r.circle.axis, u);
   const ring = Array.from({ length: 73 }, (_, i) => { const t = (i / 72) * 2 * PI; return add(add(center, u, radius * Math.cos(t)), v, radius * Math.sin(t)); });
-  return create('circle3', 'Kreis über drei Punkte', {
+  return create('circle3', ['Circle through three points', 'Kreis über drei Punkte'], {
     exact: r.exact, main: { prefix: '', value: radius * 2, quantity: 'length', radius }, picks,
     rows: [
-      { label: 'Durchmesser', value: radius * 2, quantity: 'length' }, { label: 'Radius', value: radius, quantity: 'length' },
-      { label: 'Umfang', value: 2 * PI * radius, quantity: 'length' },
-      ...center.map((x, i): Row => ({ label: `Mittelpunkt ${'XYZ'[i]}`, value: x, quantity: 'length' })),
+      { label: ['Diameter', 'Durchmesser'], value: radius * 2, quantity: 'length' }, { label: ['Radius', 'Radius'], value: radius, quantity: 'length' },
+      { label: ['Circumference', 'Umfang'], value: 2 * PI * radius, quantity: 'length' },
+      ...xyz(center, f, centre),
     ],
     lines: [ring], points: [a, b, c], anchor: center, round: { center, rim: a, label: 'middle' },
   });
@@ -306,7 +315,7 @@ async function threePoints(tool: 'angle3' | 'circle3', picks: Pick[]): Promise<M
 /** Thickness between two clicked sides of a wall. */
 async function wall(picks: Pick[]): Promise<Measurement> {
   const [p, q] = picks;
-  if (p.kind === 'face' && q.kind === 'face' && p.doc === q.doc && p.node === q.node && p.index === q.index) throw new Error('Das ist zweimal dieselbe Fläche. Bitte die beiden Seiten der Wand anklicken.');
+  if (p.kind === 'face' && q.kind === 'face' && p.doc === q.doc && p.node === q.node && p.index === q.index) throw new Error(tr('That is the same face twice. Please click both sides of the wall.', 'Das ist zweimal dieselbe Fläche. Bitte die beiden Seiten der Wand anklicken.'));
   const r = await api.pair(p, q), { a, b, relation } = r;
   let s: Span | null, guides: Vec3[][] = [];
   if (a.geometry === 'plane' && b.geometry === 'plane' && relation.angle! < 1e-3) {
@@ -319,11 +328,29 @@ async function wall(picks: Pick[]): Promise<Measurement> {
     const center = add(a.point, a.direction!, dot(sub(p.point, a.point), a.direction!)), out = unit(sub(p.point, center));
     s = { value: Math.abs(a.radius! - b.radius!), a: add(center, out, a.radius!), b: add(center, out, b.radius!) };
   } else s = r.minimum;
-  if (!s || s.value < 1e-6) throw new Error('Diese Flächen berühren sich. Bitte zwei gegenüberliegende Seiten der Wand anklicken.');
-  return create('wall', 'Wandstärke', {
-    exact: r.exact, main: { prefix: 'Wand ', value: s.value, quantity: 'length' }, rows: [{ label: 'Wandstärke', value: s.value, quantity: 'length' }], picks,
+  if (!s || s.value < 1e-6) throw new Error(tr('These faces touch each other. Please click two opposite sides of the wall.', 'Diese Flächen berühren sich. Bitte zwei gegenüberliegende Seiten der Wand anklicken.'));
+  return create('wall', ['Wall thickness', 'Wandstärke'], {
+    exact: r.exact, main: { prefix: ['Wall ', 'Wand '], value: s.value, quantity: 'length' }, rows: [{ label: ['Wall thickness', 'Wandstärke'], value: s.value, quantity: 'length' }], picks,
     lines: [[s.a, s.b]], guides, anchor: mid(s.a, s.b),
   });
+}
+
+/** Centre of parts: of their overall size, of their mass, and of the hole or face that was clicked. */
+async function center(p: Pick, nodes: NodeRef[], f: Frame): Promise<Measurement> {
+  const [q, e] = await Promise.all([api.properties(nodes, f === FILE ? undefined : f), entity(p)]), { min, max, size } = q.box, middle = centreOf(q, f);
+  const at = (x: number, y: number, z: number) => add(add(add(middle, f.axes[0], (x * size[0]) / 2), f.axes[1], (y * size[1]) / 2), f.axes[2], (z * size[2]) / 2);
+  // Outline of the overall size, and through its middle a line along each axis
+  const box: Vec3[][] = [[at(-1, 0, 0), at(1, 0, 0)], [at(0, -1, 0), at(0, 1, 0)], [at(0, 0, -1), at(0, 0, 1)]];
+  for (const a of [-1, 1]) for (const b of [-1, 1]) box.push([at(-1, a, b), at(1, a, b)], [at(a, -1, b), at(a, 1, b)], [at(a, b, -1), at(a, b, 1)]);
+  const sizes = size.map((value, i): Row => ({ label: [`Size ${'XYZ'[i]}`, `Größe ${'XYZ'[i]}`], value, quantity: 'length' }));
+  const from = (to: Vec3, name: Text): Row[] => (len(sub(to, middle)) > 1e-6 * len(sub(max, min)) ? [{ label: name, value: len(sub(to, middle)), quantity: 'length' }] : []), away: Text = ['From the middle of the size', 'Zur Mitte der Außenmaße'];
+  const put = (name: Text, c: Vec3, rows: Row[], guides?: Vec3[][]): Variant => ({ name, value: 0, lines: [], guides, anchor: c, points: [c], rows: [...xyz(c, f), ...rows] });
+  const variants = [put(['Middle of the overall size', 'Mitte der Außenmaße'], middle, sizes, box), put(['Centre of mass', 'Schwerpunkt'], q.centroid, from(q.centroid, away), len(sub(q.centroid, middle)) > 0 ? [[middle, q.centroid]] : undefined)];
+  if (['cylinder', 'circle', 'sphere', 'cone', 'torus', 'ellipse'].includes(e.geometry)) variants.push(put(blend(describe(e), [': centre', ': Mitte']), heart(e), from(heart(e), away)));
+  else if (e.geometry === 'plane') variants.push(put(['Clicked face: centre', 'Angeklickte Fläche: Mitte'], e.centroid, from(e.centroid, away)));
+  return withVariant(create('center', nodes.length > 1 ? [`Centre of ${nodes.length} parts`, `Mittelpunkt von ${nodes.length} Bauteilen`] : ['Centre of the part', 'Mittelpunkt des Bauteils'], {
+    exact: q.exact && q.box.exact, main: { prefix: '', value: 0, quantity: 'length' }, text: 'xyz', variants, nodes, anchor: middle, picks: [p],
+  }), 0);
 }
 
 /** Adds up picked edges (contour length) or faces (total area). */
@@ -331,9 +358,9 @@ export function sum(items: { pick: Pick; entity: Entity }[]): Measurement {
   const faces = items[0].pick.kind === 'face';
   const quantity = faces ? 'area' : 'length';
   const total = items.reduce((a, i) => a + ((faces ? i.entity.area : i.entity.length) ?? 0), 0);
-  return create('sum', faces ? `Gesamtfläche aus ${items.length}` : `Kontur aus ${items.length} Kanten`, {
+  return create('sum', faces ? [`Total area of ${items.length}`, `Gesamtfläche aus ${items.length}`] : [`Contour of ${items.length} edges`, `Kontur aus ${items.length} Kanten`], {
     exact: items.every((i) => i.entity.exact), main: { prefix: 'Σ ', value: total, quantity }, picks: items.map((i) => i.pick),
-    rows: [{ label: faces ? 'Fläche' : 'Länge', value: total, quantity }, { label: 'Elemente', value: items.length, quantity: 'count' }],
+    rows: [{ label: faces ? ['Area', 'Fläche'] : ['Length', 'Länge'], value: total, quantity }, { label: ['Elements', 'Elemente'], value: items.length, quantity: 'count' }],
     anchor: items[items.length - 1].pick.point,
   });
 }

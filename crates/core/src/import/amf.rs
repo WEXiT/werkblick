@@ -29,7 +29,7 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
         bytes
     };
     let text = String::from_utf8_lossy(bytes);
-    let doc = Document::parse(&text).context("Die AMF-Datei enthält fehlerhaftes XML")?;
+    let doc = Document::parse(&text).context("The AMF file contains faulty XML")?;
     let root = doc.root_element();
     let scale = unit_scale(root.attribute("unit").unwrap_or("millimeter"));
     let materials: HashMap<&str, [f32; 4]> =
@@ -48,16 +48,16 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
                 .map(|v| {
                     let c = child(v, "coordinates").context("AMF-Eckpunkt ohne Koordinaten")?;
                     Ok(DVec3::new(
-                        num(c, "x").context("AMF-Koordinate fehlt")?,
-                        num(c, "y").context("AMF-Koordinate fehlt")?,
-                        num(c, "z").context("AMF-Koordinate fehlt")?,
+                        num(c, "x").context("AMF coordinate missing")?,
+                        num(c, "y").context("AMF coordinate missing")?,
+                        num(c, "z").context("AMF coordinate missing")?,
                     ) * scale)
                 })
                 .collect::<Result<_>>()?;
             for v in all(mesh, "volume") {
                 let mut s = Soup { positions: points.clone(), ..Default::default() };
                 for t in all(v, "triangle") {
-                    let i = |k| num(t, k).map(|x| x as u32).context("Ungültiges AMF-Dreieck");
+                    let i = |k| num(t, k).map(|x| x as u32).context("Invalid AMF triangle");
                     s.triangles.push([i("v1")?, i("v2")?, i("v3")?]);
                     s.colors.push(color(t).unwrap_or([0., 0., 0., -1.]));
                 }

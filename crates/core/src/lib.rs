@@ -15,6 +15,7 @@ pub mod obb;
 pub mod section;
 pub mod segment;
 pub mod thickness;
+pub mod words;
 
 pub use entity::{Entity, Geometry};
 pub use glam::{DAffine3, DMat3, DVec2, DVec3};

@@ -1,60 +1,69 @@
-# WERKBLICK
+<h1>
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/logo/werkblick-dark.svg">
+    <img src="docs/logo/werkblick-light.svg" alt="WERKBLICK" height="56">
+  </picture>
+</h1>
 
-**3D-Dateien im Browser öffnen, exakt messen und präsentieren.** Ohne Installation, ohne Anmeldung, und deine Dateien verlassen den Rechner nicht.
+**Open 3D files in the browser, measure them exactly and present them.** No installation, no sign-up, and your files never leave your computer.
 
-**[Live-Version öffnen](https://wexit.github.io/werkblick/)** · [Neueste Version herunterladen](https://github.com/WEXiT/werkblick/releases/latest) · [Anleitung](docs/ANLEITUNG.md)
+**[Open the live version](https://wexit.github.io/werkblick/)** · [Download the latest version](https://github.com/WEXiT/werkblick/releases/latest) · [Guide](docs/GUIDE.md)
 
-![WERKBLICK mit einer Baugruppe und Maßen](docs/werkblick.jpg)
+![WERKBLICK with an assembly and measurements](docs/werkblick.jpg)
 
-## Was ist WERKBLICK?
+## What is WERKBLICK?
 
-WERKBLICK ist ein CAD-Viewer für alle, die ein Bauteil ansehen und nachmessen wollen, ohne ein CAD-Programm zu besitzen. Datei ins Fenster ziehen, Werkzeug wählen, Fläche oder Kante anklicken: Das Maß steht am Modell. Konstruieren kann man damit nicht.
+WERKBLICK is a CAD viewer for everyone who wants to look at a part and measure it without owning a CAD program. Drag a file into the window, choose a tool, click a face or an edge: the measurement appears on the model. It is not made for designing parts.
 
-Bei STEP, IGES und BREP rechnet der CAD-Kernel Open CASCADE mit der exakten Geometrie. Bei Netzen wie STL und 3MF erkennt WERKBLICK Bohrungen, Zylinder und ebene Flächen und misst an ihnen.
+For STEP, IGES and BREP, the CAD kernel Open CASCADE calculates with the exact geometry. In meshes such as STL and 3MF, WERKBLICK recognises holes, cylinders and flat faces and measures them.
 
-## Funktionen
+The interface is available in English and German.
 
-- **Messen:** Bohrungen, Längen, Abstände, Winkel, Wandstärke zwischen zwei Flächen, Hüllmaß, Volumen, Oberfläche, Schwerpunkt und Masse
-- **Ansehen:** Schnitte, Bauteile ausblenden, Ansicht nach Fläche oder Kante ausrichten
-- **Bewegen:** mehrere Dateien laden, Teile verschieben und drehen
-- **Beschriften:** Flächen markieren und einfärben, Notizen, eigene Logos und Texte auf dem Bauteil
-- **Präsentieren:** realistische Materialien, Licht und Räume, Vorführmodus
-- **Ausgeben:** Foto mit durchsichtigem Hintergrund, 360°-Video, Datenblatt als PDF
+## Features
 
-## Dateiformate
+- **Measure:** holes, lengths, distances, angles, wall thickness between two faces, overall size, volume, surface area, centre of mass and mass
+- **Coordinate systems:** set your own from plane, line and point (3-2-1), three planes, two lines, points or holes; all coordinates follow
+- **Centre finder:** shows the middle of a part, its centre of mass and the centre of a hole
+- **View:** sections, hiding parts, aligning the view to a face or edge
+- **Move:** load several files, move and turn parts
+- **Annotate:** mark and colour faces, notes, your own logos and texts on the part
+- **Present:** realistic materials, light and rooms, presentation mode
+- **Export:** photo with a transparent background, 360° video, data sheet as PDF
 
-**Öffnen:** STEP, IGES, BREP, STL, OBJ, 3MF, AMF, PLY, OFF, glTF, COLLADA, 3DS, VRML 2.0
+## File formats
 
-**Speichern:** STEP, IGES, BREP, STL, OBJ, 3MF, AMF, PLY, OFF, glTF, COLLADA, 3DS, VRML 2.0 und das eigene Format `.wkk`, das Maße, Farben und Notizen mit speichert
+**Open:** STEP, IGES, BREP, STL, OBJ, 3MF, AMF, PLY, OFF, glTF, COLLADA, 3DS, VRML 2.0
 
-## Datenschutz
+**Save:** STEP, IGES, BREP, STL, OBJ, 3MF, AMF, PLY, OFF, glTF, COLLADA, 3DS, VRML 2.0 and its own format `.wkk`, which keeps measurements, colours and notes
 
-Gelesen und gerechnet wird im Browser auf deinem Rechner. Es gibt keinen Server, der Dateien annimmt, keine Konten und keine Auswertung der Nutzung. Der Webspace oder GitHub liefert nur die Seite selbst aus.
+## Privacy
 
-## Auf dem eigenen Webspace nutzen
+Everything is read and calculated in the browser on your computer. There is no server that receives files, there are no accounts and no usage tracking. The webspace or GitHub only delivers the page itself.
 
-1. Unter [Releases](https://github.com/WEXiT/werkblick/releases/latest) die Datei `werkblick-browser-….zip` herunterladen und entpacken.
-2. Den Inhalt per FTP in einen Ordner auf dem Webspace laden.
-3. Die Adresse öffnen.
+## Use it on your own webspace
 
-PHP oder eine Datenbank sind nicht nötig. Nur ein Doppelklick auf `index.html` genügt nicht, die Seite muss von einem Webserver kommen.
+1. Download `werkblick-browser-….zip` from [Releases](https://github.com/WEXiT/werkblick/releases/latest) and unpack it.
+2. Upload the contents to a folder on your webspace by FTP.
+3. Open the address.
 
-## Aufbau
+PHP or a database are not needed. Double-clicking `index.html` is not enough, the page has to come from a web server.
 
-Die Oberfläche ist in TypeScript mit React und three.js geschrieben. Der Rechenkern ist in Rust geschrieben und läuft als WebAssembly im Browser.
+## Structure
 
-| Ordner | Inhalt |
+The interface is written in TypeScript with React and three.js. The calculation core is written in Rust and runs in the browser as WebAssembly.
+
+| Folder | Contents |
 | --- | --- |
-| `web` | Oberfläche |
-| `crates/core` | Geometrie ohne CAD-Kernel: Import, Flächenerkennung, Schnitte, Export |
-| `crates/occt`, `crates/cad` | Brücke zu Open CASCADE, exakte Messungen |
-| `crates/measure` | Messfunktionen |
-| `crates/wasm` | Rechenkern für den Browser |
-| `crates/app` | Ältere Windows-Fassung mit lokalem Server, wird nicht mehr erweitert |
-| `scripts` | Bauen und Verpacken |
+| `web` | Interface |
+| `crates/core` | Geometry without a CAD kernel: import, recognition of faces, sections, export |
+| `crates/occt`, `crates/cad` | Bridge to Open CASCADE, exact measurements |
+| `crates/measure` | Measuring functions |
+| `crates/wasm` | Calculation core for the browser |
+| `crates/app` | Older Windows version with a local server, no longer developed |
+| `scripts` | Building and packaging |
 
-Selbst bauen: siehe [Anleitung](docs/ANLEITUNG.md#selbst-bauen). Der Zweig `gh-pages` enthält die gebaute Live-Version.
+To build it yourself, see the [guide](docs/GUIDE.md#building-it-yourself). The branch `gh-pages` contains the built live version.
 
-## Lizenz
+## Licence
 
-[MIT](LICENSE). Die Browser-Version enthält Open CASCADE Technology 8 (LGPL-2.1 mit Ausnahme), statisch gebunden in ein eigenes WebAssembly-Modul. Mit den Skripten in `scripts` lässt es sich mit einer geänderten Fassung der Bibliothek neu bauen. Alle Lizenztexte liegen der Version als `lizenzen.txt` bei.
+[MIT](LICENSE). The browser version contains Open CASCADE Technology 8 (LGPL-2.1 with exception), statically linked into a WebAssembly module of its own. With the scripts in `scripts` it can be rebuilt with a modified version of the library. All licence texts come with this version as `licenses.txt`.

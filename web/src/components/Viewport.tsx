@@ -2,24 +2,27 @@ import { Eraser, FileUp, MousePointer2, Ruler, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, host } from '#backend';
 import type { Info } from '../api';
-import { ARROW, isShown, labelText, layout, notes, paintNotes, type Note } from '../callouts';
+import { ARROW, isShown, layout, notes, paintNotes, type Note } from '../callouts';
 import { formatPoint } from '../format';
 import { PALETTE, type Mark, type Tag } from '../tags';
 import { offsets } from '../labels';
 import { Colors } from './Colors';
 import { Lasso } from './Lasso';
 import { MoveBar } from './MoveBar';
-import { KEEP, lookName, STRUCTURES } from '../materials';
-import { drawing, preview, TOOLS, type Measurement } from '../measure';
+import { KEEP, lookName } from '../materials';
+import { drawing, preview, shownText, TOOLS, type Measurement } from '../measure';
 import * as s from '../state';
 import { arcPoints } from '../viewer/dimension';
 import { keyOf } from '../viewer/model';
 import type { Hit, PickFilter } from '../viewer/picking';
 import { Viewer, type Theme } from '../viewer/viewer';
+import { FILE, inside, METHODS, type MethodId } from '../frame';
+import { locale, say, tr, type Text } from '../i18n';
+import { Logo } from './About';
 
-const FILTERS: Record<PickFilter, string> = { auto: 'Automatisch', face: 'Flächen', edge: 'Kanten', point: 'Punkte' };
-const STAGES: Record<string, string> = {
-  queued: 'Wartet', kernel: 'CAD-Kern wird geladen (nur beim ersten Mal)', read: 'Datei wird gelesen', transfer: 'Geometrie wird übernommen', tessellate: 'Darstellung wird berechnet', write: 'Wird gespeichert', done: 'Wird geladen',
+const FILTERS: Record<PickFilter, Text> = { auto: ['Automatic', 'Automatisch'], face: ['Faces', 'Flächen'], edge: ['Edges', 'Kanten'], point: ['Points', 'Punkte'] };
+const STAGES: Record<string, Text> = {
+  queued: ['Waiting', 'Wartet'], kernel: ['Loading CAD core (first time only)', 'CAD-Kern wird geladen (nur beim ersten Mal)'], read: ['Reading file', 'Datei wird gelesen'], transfer: ['Taking over geometry', 'Geometrie wird übernommen'], tessellate: ['Calculating display', 'Darstellung wird berechnet'], write: ['Saving', 'Wird gespeichert'], done: ['Loading', 'Wird geladen'],
 };
 
 function theme(): Theme {
@@ -98,9 +101,11 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
     return () => { removeEventListener('pointerdown', close, true); removeEventListener('keydown', close); };
   }, [menu]);
 
-  const steps = tool === 'select' || aim ? 1 : TOOLS[tool].hint.length;
+  const steps = tool === 'select' || aim ? 1 : tool === 'frame' ? METHODS.find((m) => m.id === st.frameBy)!.steps.length : TOOLS[tool].hint.length;
   const coat = st.brush.kind === 'material', glass = coat && s.clearBrush();
-  const hint = !docs.length ? null : aim ? s.AIMS[aim].hint : tool === 'select' ? null : tool === 'paint' ? (coat ? `${st.brush.material === null ? 'Material entfernen' : st.brush.material !== KEEP ? lookName(`${st.brush.material}/${st.brush.texture}`) : st.brush.texture ? lookName(`none/${st.brush.texture}`) : `Struktur ${STRUCTURES[0].name}`}: ${glass ? 'Bauteil' : st.brush.what === 'face' ? 'Fläche' : 'Element'} anklicken` : st.brush.what === 'area' ? (st.lasso.length ? 'Ecken klicken, Doppelklick schließt' : 'Bereich Ecke für Ecke umranden') : st.brush.what === 'face' ? 'Fläche anklicken' : 'Element anklicken') : tool === 'decal' ? (st.decals.find((d) => d.id === st.decal)?.pick ? 'Ziehen oder klicken, um es zu versetzen' : 'Stelle am Bauteil anklicken') : tool === 'tag' ? (tags.length ? `Stellen anklicken: „${tags.find((t) => t.id === st.tag)?.name ?? ''}“` : 'Lege rechts zuerst einen Tag an') : tool === 'move' && st.turning ? (st.selected.size ? 'An einem Ring ziehen oder Winkel wählen' : 'Teil anklicken, das du drehen willst') : TOOLS[tool].hint[Math.min(picks.length, TOOLS[tool].hint.length - 1)];
+  const finish = st.brush.material === null ? tr('Remove material', 'Material entfernen') : st.brush.material !== KEEP ? lookName(`${st.brush.material}/${st.brush.texture}`) : st.brush.texture ? lookName(`none/${st.brush.texture}`) : tr('Surface as material', 'Struktur wie Material');
+  const coating = `${finish}: ${glass ? tr('click a part', 'Bauteil anklicken') : st.brush.what === 'face' ? tr('click a face', 'Fläche anklicken') : tr('click an element', 'Element anklicken')}`;
+  const hint = !docs.length ? null : st.home ? null : aim ? say(s.AIMS[aim].hint) : tool === 'select' ? null : tool === 'paint' ? (coat ? coating : st.brush.what === 'area' ? (st.lasso.length ? tr('Click corners, double-click closes', 'Ecken klicken, Doppelklick schließt') : tr('Outline the area corner by corner', 'Bereich Ecke für Ecke umranden')) : st.brush.what === 'face' ? tr('Click a face', 'Fläche anklicken') : tr('Click an element', 'Element anklicken')) : tool === 'decal' ? (st.decals.find((d) => d.id === st.decal)?.pick ? tr('Drag or click to move it', 'Ziehen oder klicken, um es zu versetzen') : tr('Click a place on the part', 'Stelle am Bauteil anklicken')) : tool === 'tag' ? (tags.length ? tr(`Click places: “${tags.find((t) => t.id === st.tag)?.name ?? ''}”`, `Stellen anklicken: „${tags.find((t) => t.id === st.tag)?.name ?? ''}“`) : tr('First create a tag on the right', 'Lege rechts zuerst einen Tag an')) : tool === 'move' && st.turning ? (st.selected.size ? tr('Drag a ring or choose an angle', 'An einem Ring ziehen oder Winkel wählen') : tr('Click the part you want to turn', 'Teil anklicken, das du drehen willst')) : tool === 'frame' ? say(s.nextStep(st).hint) : say(TOOLS[tool].hint[Math.min(picks.length, TOOLS[tool].hint.length - 1)]);
   const shown = notes(seen);
   const working = jobs.length > 0 || uploading > 0;
   const extensions = useMemo(() => formats.map((f) => f.name).join(', '), [formats]);
@@ -108,7 +113,7 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
   return (
     <main className={`viewport${tool !== 'select' || aim ? ' measuring' : ''}`}>
       <div className={`stage${st.recording !== null ? ' recording' : ''}`}>
-      <canvas ref={canvas} aria-label="3D-Ansicht" />
+      <canvas ref={canvas} aria-label={tr('3D view', '3D-Ansicht')} />
       <svg className="leaders" aria-hidden>{shown.map((m) => <g key={m.id} className={m.kind} style={m.color ? { stroke: m.color, fill: m.color } : undefined} ref={(e) => { e ? leaders.current.set(m.id, e) : leaders.current.delete(m.id); }}>{m.side && <line className="halo" />}<line />{m.side && <path d={`M0 0L${ARROW[0]} ${-ARROW[1]}V${ARROW[1]}Z`} />}</g>)}</svg>
       <div className="labels">
         {shown.map((m) => {
@@ -121,62 +126,77 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
       </div>
 
       {hint && <div className="hint">
-        {steps > 1 && <span className="step">Schritt {Math.min(picks.length, steps - 1) + 1} von {steps}</span>}
+        {steps > 1 && <span className="step">{tr('Step ', 'Schritt ')}{Math.min(picks.length, steps - 1) + 1}{tr(' of ', ' von ')}{steps}</span>}
         <strong>{hint}</strong>
         {tool === 'tag' && !aim && tags.length > 1 && <select aria-label="Tag" value={st.tag} onChange={(e) => { s.chooseTag(e.target.value); e.target.blur(); }}>{tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>}
-        {tool !== 'select' && !aim && TOOLS[tool].filters.length > 1 && <div className="segments" role="radiogroup" aria-label="Was wählen">
-          {TOOLS[tool].filters.map((f) => <button key={f} role="radio" aria-checked={filter === f} onClick={() => s.setFilter(f)}>{FILTERS[f]}</button>)}
+        {tool === 'frame' && !aim && <select className="narrow" aria-label={tr('Method', 'Verfahren')} value={st.frameBy} onChange={(e) => { s.setMethod(e.target.value as MethodId); e.target.blur(); }}>{METHODS.map((m) => <option key={m.id} value={m.id}>{say(m.name)}</option>)}</select>}
+        {tool === 'center' && !aim && docs.some((d) => d.scene.nodes.filter((n) => n.part !== null).length > 1) && <div className="segments" role="radiogroup" aria-label={tr('Centre of what', 'Mittelpunkt wovon')}>
+          <button role="radio" aria-checked={!st.whole} title={tr('Only the clicked part', 'Nur das angeklickte Teil')} onClick={() => s.setWhole(false)}>{tr('Part', 'Teil')}</button>
+          <button role="radio" aria-checked={st.whole} title={tr('All parts of the same file together', 'Alle Teile derselben Datei zusammen')} onClick={() => s.setWhole(true)}>{tr('File', 'Datei')}</button>
+        </div>}
+        {tool !== 'select' && !aim && TOOLS[tool].filters.length > 1 && !(tool === 'frame' && s.nextStep(st).want === 'part') && <div className="segments" role="radiogroup" aria-label={tr('What to pick', 'Was wählen')}>
+          {TOOLS[tool].filters.map((f) => <button key={f} role="radio" aria-checked={filter === f} onClick={() => s.setFilter(f)}>{say(FILTERS[f])}</button>)}
         </div>}
         {tool === 'move' && !aim && <MoveBar />}
         {tool === 'paint' && !aim && <>
-          {!glass && <div className="segments" role="radiogroup" aria-label="Was einfärben">
-            <button role="radio" aria-checked={st.brush.what === 'face'} title="Nur die angeklickte Fläche" onClick={() => s.setBrush({ what: 'face' })}>Fläche</button>
-            <button role="radio" aria-checked={st.brush.what === 'body'} title="Der ganze zusammenhängende Körper" onClick={() => s.setBrush({ what: 'body' })}>Element</button>
-            {!coat && <button role="radio" aria-checked={st.brush.what === 'area'} title="Polygon-Lasso: einen Bereich umranden und einfärben" onClick={() => s.setBrush({ what: 'area' })}>Lasso</button>}
+          {!glass && <div className="segments" role="radiogroup" aria-label={tr('What to colour', 'Was einfärben')}>
+            <button role="radio" aria-checked={st.brush.what === 'face'} title={tr('Only the clicked face', 'Nur die angeklickte Fläche')} onClick={() => s.setBrush({ what: 'face' })}>{tr('Face', 'Fläche')}</button>
+            <button role="radio" aria-checked={st.brush.what === 'body'} title={tr('The whole connected body', 'Der ganze zusammenhängende Körper')} onClick={() => s.setBrush({ what: 'body' })}>{tr('Element', 'Element')}</button>
+            {!coat && <button role="radio" aria-checked={st.brush.what === 'area'} title={tr('Polygon lasso: outline and colour an area', 'Polygon-Lasso: einen Bereich umranden und einfärben')} onClick={() => s.setBrush({ what: 'area' })}>Lasso</button>}
           </div>}
-          {coat ? <button title="Auf das ganze Modell anwenden" onClick={() => s.setMaterial(false)}>Alles</button> : <>
+          {coat ? <button title={tr('Apply to the whole model', 'Auf das ganze Modell anwenden')} onClick={() => s.setMaterial(false)}>{tr('Everything', 'Alles')}</button> : <>
           <Colors value={st.brush.color} onPick={(color) => s.setBrush({ color })} />
-          <button aria-pressed={st.brush.color === null} title="Radiergummi: ursprüngliche Farbe zurückholen" onClick={() => s.setBrush({ color: st.brush.color === null ? PALETTE[0] : null })}><Eraser /></button>
+          <button aria-pressed={st.brush.color === null} title={tr('Eraser: bring back the original colour', 'Radiergummi: ursprüngliche Farbe zurückholen')} onClick={() => s.setBrush({ color: st.brush.color === null ? PALETTE[0] : null })}><Eraser /></button>
           {st.brush.what === 'area' ? <>
-            <button aria-pressed={st.brush.through} title="Auch einfärben, was von hier aus verdeckt ist" onClick={() => s.setBrush({ through: !st.brush.through })}>Auch Verdecktes</button>
-            {st.lasso.length > 0 && <button disabled={st.lasso.length < 3 || busy} title="Lasso schließen (Eingabetaste)" onClick={() => void s.closeLasso()}>Fertig</button>}
-          </> : <button title="Das ganze Modell mit dieser Farbe einfärben" onClick={() => s.colourAll(st.brush.color)}>Alles</button>}
+            <button aria-pressed={st.brush.through} title={tr('Also colour what is hidden from here', 'Auch einfärben, was von hier aus verdeckt ist')} onClick={() => s.setBrush({ through: !st.brush.through })}>{tr('Hidden parts too', 'Auch Verdecktes')}</button>
+            {st.lasso.length > 0 && <button disabled={st.lasso.length < 3 || busy} title={tr('Close lasso (Enter)', 'Lasso schließen (Eingabetaste)')} onClick={() => void s.closeLasso()}>{tr('Done', 'Fertig')}</button>}
+          </> : <button title={tr('Colour the whole model with this colour', 'Das ganze Modell mit dieser Farbe einfärben')} onClick={() => s.colourAll(st.brush.color)}>{tr('Everything', 'Alles')}</button>}
           </>}
         </>}
-        <button title="Beenden (Esc)" onClick={() => (aim ? s.setAim(null) : s.setTool('select'))}><X /></button>
+        <button title={tr('End (Esc)', 'Beenden (Esc)')} onClick={() => (aim ? s.setAim(null) : s.setTool('select'))}><X /></button>
+      </div>}
+
+      {docs.length > 0 && st.home && !working && <div className="empty over">
+        <h1><Logo /></h1>
+        <p>{tr('Measure CAD and 3D files in the browser. Your model is still open.', 'CAD- und 3D-Dateien im Browser messen. Dein Modell ist noch geöffnet.')}</p>
+        <p className="note ellipsis">{docs.map((d) => d.scene.name).join(', ')}</p>
+        <button className="primary" autoFocus onClick={() => s.useStore.setState({ home: false })}>{tr('Back to the model', 'Zurück zum Modell')}</button>
+        <div className="buttons"><button onClick={onOpen}>{tr('Open another file as well', 'Weitere Datei dazu öffnen')}</button><button onClick={s.closeAll}>{tr('Close all files', 'Alle Dateien schließen')}</button></div>
       </div>}
 
       {!docs.length && !working && !error && <div className="empty">
-        <h1>Bauteil öffnen und messen</h1>
-        <p>{host.accepts} hierher ziehen oder auswählen.</p>
-        <button className="primary" onClick={onOpen}>Datei auswählen</button>
+        <div className="mark"><Logo /></div>
+        <h1>{tr('Open a part and measure it', 'Bauteil öffnen und messen')}</h1>
+        <p>{say(host.accepts)}{tr(': drop it here or choose it.', ' hierher ziehen oder auswählen.')}</p>
+        <button className="primary" onClick={onOpen}>{tr('Choose file', 'Datei auswählen')}</button>
         <ol className="start">
-          <li><FileUp /><b>Öffnen</b>Datei auswählen</li>
-          <li><Ruler /><b>Werkzeug wählen</b>Zum Beispiel Abstand</li>
-          <li><MousePointer2 /><b>Klicken</b>Das Maß bleibt stehen</li>
+          <li><FileUp /><b>{tr('Open', 'Öffnen')}</b>{tr('Choose a file', 'Datei auswählen')}</li>
+          <li><Ruler /><b>{tr('Choose a tool', 'Werkzeug wählen')}</b>{tr('For example Distance', 'Zum Beispiel Abstand')}</li>
+          <li><MousePointer2 /><b>{tr('Click', 'Klicken')}</b>{tr('The measurement stays', 'Das Maß bleibt stehen')}</li>
         </ol>
-        {extensions && <p className="note">Unterstützt: {extensions}</p>}
+        {extensions && <p className="note">{tr('Supported: ', 'Unterstützt: ')}{extensions}</p>}
       </div>}
-      {error && <div className="empty"><h1>Keine 3D-Darstellung möglich</h1><p>Der Browser stellt kein WebGL 2 bereit. Aktualisiere den Grafiktreiber oder schalte die Hardwarebeschleunigung im Browser ein.</p></div>}
+      {error && <div className="empty"><h1>{tr('No 3D display possible', 'Keine 3D-Darstellung möglich')}</h1><p>{tr('The browser does not provide WebGL 2. Update the graphics driver or switch on hardware acceleration in the browser.', 'Der Browser stellt kein WebGL 2 bereit. Aktualisiere den Grafiktreiber oder schalte die Hardwarebeschleunigung im Browser ein.')}</p></div>}
 
       {working && <div className="jobs">
-        {uploading > 0 && <div className="job"><span>Datei wird übernommen</span><progress /></div>}
+        {uploading > 0 && <div className="job"><span>{tr('Taking over file', 'Datei wird übernommen')}</span><progress /></div>}
         {jobs.map((j) => <div className="job" key={j.id}>
-          <span className="ellipsis">{j.name}</span><small>{STAGES[j.stage] ?? j.stage}</small>
+          <span className="ellipsis">{j.name}</span><small>{say(STAGES[j.stage] ?? j.stage)}</small>
           {j.progress > 0 && j.stage !== 'done' ? <progress value={j.progress} /> : <progress />}
-          <button onClick={() => s.cancelJob(j.id)}>Abbrechen</button>
+          <button onClick={() => s.cancelJob(j.id)}>{tr('Cancel', 'Abbrechen')}</button>
         </div>)}
       </div>}
 
       {st.recording !== null && <div className="shield"><div className="jobs"><div className="job" role="status">
-        <span>360°-Video wird erstellt</span><small>{Math.round(st.recording * 100)} %</small>
+        <span>{tr('Creating 360° video', '360°-Video wird erstellt')}</span><small>{Math.round(st.recording * 100)} %</small>
         <progress value={st.recording} />
-        <button autoFocus onClick={s.stopVideo}>Abbrechen</button>
+        <button autoFocus onClick={s.stopVideo}>{tr('Cancel', 'Abbrechen')}</button>
       </div></div></div>}
 
       <footer className="statusbar">
-        <Pointed idle={busy ? tool === 'paint' ? 'Wird eingefärbt …' : 'Wird gemessen …' : docs.length ? tool === 'move' ? st.turning ? 'Ring ziehen: um diese Achse drehen, Teil ziehen: um die Hochachse drehen, daneben ziehen: Ansicht drehen' : 'Teil ziehen: verschieben, daneben ziehen: Ansicht drehen, Pfeil ziehen: nur in eine Richtung' : 'Links ziehen: drehen, rechts ziehen: schieben, Mausrad: zoomen' : 'Bereit'} busy={busy} />
-        {docs.length > 0 && <span className="num optional">{docs.reduce((a, d) => a + d.scene.nodes.filter((n) => n.part !== null).length, 0).toLocaleString('de-DE')} {docs.length === 1 && docs[0].scene.nodes.filter((n) => n.part !== null).length === 1 ? 'Teil' : 'Teile'}</span>}
+        <Pointed idle={busy ? tool === 'paint' ? tr('Colouring …', 'Wird eingefärbt …') : tr('Measuring …', 'Wird gemessen …') : docs.length ? tool === 'move' ? st.turning ? tr('Drag a ring: turn about this axis, drag a part: turn about the vertical axis, drag beside it: turn the view', 'Ring ziehen: um diese Achse drehen, Teil ziehen: um die Hochachse drehen, daneben ziehen: Ansicht drehen') : tr('Drag a part: move it, drag beside it: turn the view, drag an arrow: only in one direction', 'Teil ziehen: verschieben, daneben ziehen: Ansicht drehen, Pfeil ziehen: nur in eine Richtung') : tr('Drag left: turn, drag right: move, wheel: zoom', 'Links ziehen: drehen, rechts ziehen: schieben, Mausrad: zoomen') : tr('Ready', 'Bereit')} busy={busy} />
+        {docs.length > 0 && <span className="num optional">{docs.reduce((a, d) => a + d.scene.nodes.filter((n) => n.part !== null).length, 0).toLocaleString(locale())} {docs.length === 1 && docs[0].scene.nodes.filter((n) => n.part !== null).length === 1 ? tr('part', 'Teil') : tr('parts', 'Teile')}</span>}
+        {st.frame !== FILE && <button className="num link" title={tr('Coordinates refer to your own coordinate system. Click to change it.', 'Koordinaten beziehen sich auf dein eigenes Koordinatensystem. Klicken zum Ändern.')} onClick={() => s.setTool('frame')}>{tr('Own origin', 'Eigener Nullpunkt')}</button>}
         <span className="num">{settings.inch ? 'in' : 'mm'}</span>
         <span className="num">{settings.radius ? 'R' : 'Ø'}</span>
       </footer>
@@ -188,26 +208,26 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
 
 /** Shows what a click would measure, beside the element under the mouse. */
 function Preview() {
-  const hit = s.useHover((x) => x.hit), settings = s.useStore((x) => x.settings);
+  const hit = s.useHover((x) => x.hit), settings = s.useStore((x) => x.settings), frame = s.useStore((x) => x.frame);
   const [found, setFound] = useState<{ hit: Hit; m: Measurement } | null>(null);
   useEffect(() => {
     if (!hit || (hit.pick.kind !== 'face' && hit.pick.kind !== 'edge')) return;
     let current = true;
     // Only where the mouse comes to rest
-    const t = setTimeout(() => preview(hit.pick).then((m) => { if (current) setFound({ hit, m }); }, () => {}), 60);
+    const t = setTimeout(() => preview(hit.pick, frame).then((m) => { if (current) setFound({ hit, m }); }, () => {}), 60);
     return () => { current = false; clearTimeout(t); };
-  }, [hit]);
+  }, [hit, frame]);
   const v = s.getViewer();
   if (!v || !hit || found?.hit !== hit) return null;
   const p = v.project(hit.pick.point);
-  return <div className="preview" style={{ transform: `translate(${p.x + 16}px, ${p.y + 18}px)` }}>{found.m.title}<b>{labelText(found.m, settings)}</b></div>;
+  return <div className="preview" style={{ transform: `translate(${p.x + 16}px, ${p.y + 18}px)` }}>{say(found.m.title)}<b>{shownText(found.m, settings, frame)}</b></div>;
 }
 
 function Pointed({ idle, busy }: { idle: string; busy: boolean }) {
-  const hit = s.useHover((x) => x.hit), settings = s.useStore((x) => x.settings), tool = s.useStore((x) => x.tool);
+  const hit = s.useHover((x) => x.hit), settings = s.useStore((x) => x.settings), tool = s.useStore((x) => x.tool), frame = s.useStore((x) => x.frame);
   return <>
-    <span className="what ellipsis">{hit && !busy ? <>{tool !== 'select' && <b>{hit.label}</b>}{s.leafName(hit.leaf)}</> : idle}</span>
-    {hit && <span className="num optional">{formatPoint(hit.pick.point, settings)}</span>}
+    <span className="what ellipsis">{hit && !busy ? <>{tool !== 'select' && <b>{say(hit.label)}</b>}{s.leafName(hit.leaf)}</> : idle}</span>
+    {hit && <span className="num optional">{formatPoint(inside(hit.pick.point, frame), settings)}</span>}
   </>;
 }
 
@@ -215,7 +235,7 @@ function Pointed({ idle, busy }: { idle: string; busy: boolean }) {
 function Editor({ m, attach, place }: { m: Note; attach(e: HTMLElement | null): void; place(): void }) {
   useEffect(place);
   return (
-    <input ref={attach} className="label memo" aria-label={m.kind === 'mark' ? 'Text der Markierung' : 'Notiz'} placeholder={m.empty ?? 'Notiz eingeben'} style={m.color ? { borderColor: m.color } : undefined} maxLength={120} autoFocus value={m.text}
+    <input ref={attach} className="label memo" aria-label={m.kind === 'mark' ? tr('Text of the mark', 'Text der Markierung') : tr('Note', 'Notiz')} placeholder={m.empty ?? tr('Enter note', 'Notiz eingeben')} style={m.color ? { borderColor: m.color } : undefined} maxLength={120} autoFocus value={m.text}
       onChange={(e) => s.writeMemo(m.id, e.target.value)} onBlur={() => s.finishMemo(m.id)}
       onKeyDown={(e) => { if (e.key === 'Enter' || e.key === 'Escape') e.currentTarget.blur(); }} />
   );
@@ -265,25 +285,26 @@ function lineAt(clientX: number, clientY: number): string | undefined {
 }
 
 function MeasureMenu({ id, x, y }: { id: string; x: number; y: number }) {
-  const { measurements, settings, active } = s.useStore();
+  const { measurements, settings, active, frame } = s.useStore();
   const m = measurements.find((q) => q.id === id);
   if (!m) return null;
   const item = (text: string, run: () => void) => <button role="menuitem" onClick={() => { run(); s.openMenu(null); }}>{text}</button>;
   return (
     <Popup x={x} y={y}>
-      <p className="note ellipsis">{m.title}: {labelText(m, settings)}</p>
-      {item('Löschen', () => s.removeMeasurement(id))}
-      {item(isShown(m, active) ? 'Ausblenden' : 'Einblenden', () => s.patchMeasurement(id, { hidden: isShown(m, active) }))}
-      {m.tool === 'element' && item('Abstand von hier messen', () => s.measureFrom(m.picks[0]))}
+      <p className="note ellipsis">{say(m.title)}: {shownText(m, settings, frame)}</p>
+      {item(tr('Delete', 'Löschen'), () => s.removeMeasurement(id))}
+      {item(isShown(m, active) ? tr('Hide', 'Ausblenden') : tr('Show', 'Einblenden'), () => s.patchMeasurement(id, { hidden: isShown(m, active) }))}
+      {m.tool === 'element' && item(tr('Measure distance from here', 'Abstand von hier messen'), () => s.measureFrom(m.picks[0]))}
+      {['point', 'center', 'circle3'].includes(m.tool) && item(tr('Set origin here', 'Nullpunkt hierher setzen'), () => s.setFrame({ ...frame, origin: m.anchor }))}
       <hr />
-      {item('Alle Maße löschen', s.clearMeasurements)}
+      {item(tr('Delete all measurements', 'Alle Maße löschen'), s.clearMeasurements)}
     </Popup>
   );
 }
 
 function TagItems({ current, pick }: { current?: string; pick(tag: string): void }) {
   const tags = s.useStore((v) => v.tags);
-  return <>{tags.map((t) => <button key={t.id} role="menuitemradio" aria-checked={t.id === current} onClick={() => pick(t.id)}><i className="dot" style={{ background: t.color }} />{t.name || 'Ohne Namen'}</button>)}</>;
+  return <>{tags.map((t) => <button key={t.id} role="menuitemradio" aria-checked={t.id === current} onClick={() => pick(t.id)}><i className="dot" style={{ background: t.color }} />{t.name || tr('Unnamed', 'Ohne Namen')}</button>)}</>;
 }
 
 function MarkMenu({ id, x, y }: { id: string; x: number; y: number }) {
@@ -292,12 +313,12 @@ function MarkMenu({ id, x, y }: { id: string; x: number; y: number }) {
   const item = (text: string, run: () => void) => <button role="menuitem" onClick={() => { run(); s.openMenu(null); }}>{text}</button>;
   return (
     <Popup x={x} y={y}>
-      <p className="note ellipsis">Markierung: {t.name}</p>
-      {item('Text ändern', () => s.editMemo(id))}
-      {item('Markierung löschen', () => s.unmark(id))}
-      {item(`Texte von „${t.name}“ ausblenden`, () => s.patchTag(t.id, { text: false }))}
+      <p className="note ellipsis">{tr('Mark: ', 'Markierung: ')}{t.name}</p>
+      {item(tr('Change text', 'Text ändern'), () => s.editMemo(id))}
+      {item(tr('Delete mark', 'Markierung löschen'), () => s.unmark(id))}
+      {item(tr(`Hide texts of “${t.name}”`, `Texte von „${t.name}“ ausblenden`), () => s.patchTag(t.id, { text: false }))}
       <hr />
-      <p className="note">Anderer Tag</p>
+      <p className="note">{tr('Other tag', 'Anderer Tag')}</p>
       <TagItems current={m.tag} pick={(tag) => { s.retag(id, tag); s.openMenu(null); }} />
     </Popup>
   );
@@ -307,9 +328,9 @@ function MemoMenu({ id, x, y }: { id: string; x: number; y: number }) {
   const item = (text: string, run: () => void) => <button role="menuitem" onClick={() => { s.openMenu(null); run(); }}>{text}</button>;
   return (
     <Popup x={x} y={y}>
-      {item('Notiz bearbeiten', () => s.editMemo(id))}
-      {item('Notiz löschen', () => s.removeMemo(id))}
-      {item('Alle Notizen löschen', () => s.useStore.setState({ memos: [], editing: null }))}
+      {item(tr('Edit note', 'Notiz bearbeiten'), () => s.editMemo(id))}
+      {item(tr('Delete note', 'Notiz löschen'), () => s.removeMemo(id))}
+      {item(tr('Delete all notes', 'Alle Notizen löschen'), () => s.useStore.setState({ memos: [], editing: null }))}
     </Popup>
   );
 }
@@ -335,38 +356,38 @@ function Context({ hit, x, y, close }: { hit: Hit | null; x: number; y: number; 
   return (
     <Popup x={x} y={y}>
       {leaf && <>
-        <p className="note ellipsis">{keys.size > 1 ? `${keys.size} Bauteile` : s.leafName(leaf)}</p>
-        {item('Größe und Gewicht', () => { s.setTool('select'); s.select([...keys]); })}
-        {item('Ausblenden', () => s.setHidden(keys, true))}
-        {item('Nur dies zeigen', () => s.isolate(keys))}
-        {item('Transparent ein/aus', () => s.toggleGhost(keys))}
-        {section.on && item([...keys].every((k) => uncut.has(k)) ? 'Wieder schneiden' : 'Vom Schnitt ausnehmen', () => s.toggleUncut(keys))}
-        {api.place && item('Verschieben', () => { s.setMover(false); s.select([...keys]); })}
-        {api.place && item('Drehen', () => { s.setMover(true); s.select([...keys]); })}
-        {[...keys].some((k) => moves.has(k)) && item('An ursprünglichen Platz zurück', () => s.putBack(keys))}
-        {item('Einpassen', () => s.getViewer()?.fit(keys))}
-        {item('Notiz hier anheften', () => s.addMemo(hit!.pick))}
+        <p className="note ellipsis">{keys.size > 1 ? tr(`${keys.size} parts`, `${keys.size} Bauteile`) : s.leafName(leaf)}</p>
+        {item(tr('Size and weight', 'Größe und Gewicht'), () => { s.setTool('select'); s.select([...keys]); })}
+        {item(tr('Hide', 'Ausblenden'), () => s.setHidden(keys, true))}
+        {item(tr('Show only this', 'Nur dies zeigen'), () => s.isolate(keys))}
+        {item(tr('Transparent on/off', 'Transparent ein/aus'), () => s.toggleGhost(keys))}
+        {section.on && item([...keys].every((k) => uncut.has(k)) ? tr('Cut again', 'Wieder schneiden') : tr('Leave out of the section', 'Vom Schnitt ausnehmen'), () => s.toggleUncut(keys))}
+        {api.place && item(tr('Move', 'Verschieben'), () => { s.setMover(false); s.select([...keys]); })}
+        {api.place && item(tr('Turn', 'Drehen'), () => { s.setMover(true); s.select([...keys]); })}
+        {[...keys].some((k) => moves.has(k)) && item(tr('Back to original place', 'An ursprünglichen Platz zurück'), () => s.putBack(keys))}
+        {item(tr('Fit', 'Einpassen'), () => s.getViewer()?.fit(keys))}
+        {item(tr('Pin a note here', 'Notiz hier anheften'), () => s.addMemo(hit!.pick))}
         <hr />
         {face && <>
-          <p className="note">Hier markieren</p>
+          <p className="note">{tr('Mark here', 'Hier markieren')}</p>
           <TagItems pick={(tag) => { void s.mark(face, tag); close(); }} />
-          {marked && item('Markierung dieser Fläche löschen', () => s.unmark(marked.id))}
+          {marked && item(tr('Delete mark of this face', 'Markierung dieser Fläche löschen'), () => s.unmark(marked.id))}
           <hr />
-          {item('Gerade auf diese Fläche schauen', () => s.getViewer()?.face(face.normal!))}
-          {section.on && item('Schnitt parallel zu dieser Fläche', () => s.alignSection(face))}
+          {item(tr('Look straight at this face', 'Gerade auf diese Fläche schauen'), () => s.getViewer()?.face(face.normal!))}
+          {section.on && item(tr('Section parallel to this face', 'Schnitt parallel zu dieser Fläche'), () => s.alignSection(face))}
           <hr />
         </>}
         {face && <>
-          <p className="note">Fläche einfärben</p>
+          <p className="note">{tr('Colour face', 'Fläche einfärben')}</p>
           <Colors value={faces.get(key!)?.get(face.index)} onPick={(color) => s.paintAt(face, { color, what: 'face' })} />
         </>}
-        <p className="note">Bauteil einfärben</p>
+        <p className="note">{tr('Colour part', 'Bauteil einfärben')}</p>
         <Colors value={paint.get(key!)} onPick={(c) => s.colour(c, keys)} />
-        {[...keys].some((k) => paint.has(k) || faces.has(k)) && item('Originalfarbe', () => s.colour(null, keys))}
+        {[...keys].some((k) => paint.has(k) || faces.has(k)) && item(tr('Original colour', 'Originalfarbe'), () => s.colour(null, keys))}
         <hr />
       </>}
-      {item('Alles einblenden', s.showAll)}
-      {item('Alles einpassen', () => s.getViewer()?.fit())}
+      {item(tr('Show everything', 'Alles einblenden'), s.showAll)}
+      {item(tr('Fit everything', 'Alles einpassen'), () => s.getViewer()?.fit())}
     </Popup>
   );
 }

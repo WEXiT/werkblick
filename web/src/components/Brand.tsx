@@ -2,6 +2,7 @@ import { ImagePlus, Trash2 } from 'lucide-react';
 import { useEffect, useRef, type ReactNode } from 'react';
 import { CORNERS, drawBrand, loadLogo, type Brand } from '../brand';
 import * as s from '../state';
+import { say, tr } from '../i18n';
 
 const fail = (e: unknown) => s.toast(e instanceof Error ? e.message : String(e), 'error');
 
@@ -23,12 +24,12 @@ export function BrandForm() {
   return (
     <div className="brandform">
       <div className="line2">
-        {brand.logo && <img src={brand.logo} alt="Dein Logo" />}
-        <span className="buttons"><PickImage title="Logo für Video und Vorführung" limit={900} onPick={(logo) => set({ logo })}><ImagePlus />{brand.logo ? 'Anderes Logo' : 'Logo wählen'}</PickImage></span>
-        {brand.logo && <button title="Logo entfernen" onClick={() => set({ logo: '' })}><Trash2 /></button>}
+        {brand.logo && <img src={brand.logo} alt={tr('Your logo', 'Dein Logo')} />}
+        <span className="buttons"><PickImage title={tr('Logo for video and presentation', 'Logo für Video und Vorführung')} limit={900} onPick={(logo) => set({ logo })}><ImagePlus />{brand.logo ? tr('Other logo', 'Anderes Logo') : tr('Choose logo', 'Logo wählen')}</PickImage></span>
+        {brand.logo && <button title={tr('Remove logo', 'Logo entfernen')} onClick={() => set({ logo: '' })}><Trash2 /></button>}
       </div>
-      {brand.logo && <label className="pair">Ecke<select value={brand.corner} onChange={(e) => set({ corner: e.target.value as Brand['corner'] })}>{CORNERS.map(([id, n]) => <option key={id} value={id}>{n}</option>)}</select></label>}
-      <label className="pair">Text unten<input value={brand.text} maxLength={160} placeholder="ohne Text" onChange={(e) => set({ text: e.target.value })} /></label>
+      {brand.logo && <label className="pair">{tr('Corner', 'Ecke')}<select value={brand.corner} onChange={(e) => set({ corner: e.target.value as Brand['corner'] })}>{CORNERS.map(([id, n]) => <option key={id} value={id}>{say(n)}</option>)}</select></label>}
+      <label className="pair">{tr('Text below', 'Text unten')}<input value={brand.text} maxLength={160} placeholder={tr('no text', 'ohne Text')} onChange={(e) => set({ text: e.target.value })} /></label>
     </div>
   );
 }

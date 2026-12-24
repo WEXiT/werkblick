@@ -58,7 +58,7 @@ pub fn from_soups(nodes: Vec<Node>, soups: &[segment::Soup], scene: &mut SceneFi
         index.push(p.is_some().then_some(parts.len() as u32));
         parts.extend(p);
     }
-    ensure!(!parts.is_empty(), "Die Datei enthält keine darstellbare Geometrie");
+    ensure!(!parts.is_empty(), "The file contains no geometry that can be displayed");
     let mut remap: Vec<Option<u32>> = Vec::new();
     for mut n in nodes {
         n.parent = match n.parent.map(|p| remap[p as usize]) {

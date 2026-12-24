@@ -30,12 +30,12 @@ enum Source<'a> {
 impl Source<'_> {
     fn next(&mut self, ty: Ty) -> Result<f64> {
         match self {
-            Source::Ascii(w) => w.next().context("Die PLY-Datei ist unvollständig")?.parse().context("Ungültige Zahl in der PLY-Datei"),
+            Source::Ascii(w) => w.next().context("The PLY file is incomplete")?.parse().context("Invalid number in the PLY file"),
             Source::Binary { data, big } => {
                 macro_rules! take {
                     ($t:ty) => {{
                         const N: usize = std::mem::size_of::<$t>();
-                        let b: [u8; N] = data.get(..N).context("Die PLY-Datei ist unvollständig")?.try_into()?;
+                        let b: [u8; N] = data.get(..N).context("The PLY file is incomplete")?.try_into()?;
                         *data = &data[N..];
                         (if *big { <$t>::from_be_bytes(b) } else { <$t>::from_le_bytes(b) }) as f64
                     }};
@@ -56,10 +56,10 @@ impl Source<'_> {
 }
 
 pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
-    ensure!(bytes.starts_with(b"ply"), "Die Datei ist keine PLY-Datei");
+    ensure!(bytes.starts_with(b"ply"), "The file is not a PLY file");
     let mark = b"end_header";
-    let end = bytes.windows(mark.len()).position(|w| w == mark).context("PLY-Dateikopf ist unvollständig")?;
-    let body = end + bytes[end..].iter().position(|&b| b == b'\n').context("PLY-Dateikopf ist unvollständig")? + 1;
+    let end = bytes.windows(mark.len()).position(|w| w == mark).context("The PLY file header is incomplete")?;
+    let body = end + bytes[end..].iter().position(|&b| b == b'\n').context("The PLY file header is incomplete")? + 1;
     let header = String::from_utf8_lossy(&bytes[..end]);
     let mut elements: Vec<Element> = Vec::new();
     let mut format = "ascii".to_owned();
@@ -69,11 +69,11 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
             ["format", f, ..] => format = f.to_string(),
             ["element", n, c] => elements.push(Element { name: n.to_string(), count: c.parse()?, props: vec![] }),
             ["property", "list", c, t, n] => {
-                let e = elements.last_mut().context("Ungültiger PLY-Dateikopf")?;
+                let e = elements.last_mut().context("Invalid PLY file header")?;
                 e.props.push(Prop { name: n.to_string(), list: Some(Ty::parse(c)?), ty: Ty::parse(t)? });
             }
             ["property", t, n] => {
-                let e = elements.last_mut().context("Ungültiger PLY-Dateikopf")?;
+                let e = elements.last_mut().context("Invalid PLY file header")?;
                 e.props.push(Prop { name: n.to_string(), list: None, ty: Ty::parse(t)? });
             }
             _ => {}
@@ -133,7 +133,7 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
             }
         }
     }
-    ensure!(!s.triangles.is_empty(), "Die PLY-Datei enthält nur Punkte, keine Flächen");
+    ensure!(!s.triangles.is_empty(), "The PLY file contains only points, no faces");
     let mut scene = RawScene::default();
     let mut color = None;
     if let Some(first) = rgb.first() {
@@ -144,7 +144,7 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
             // every triangle into its own face and are not used.
             s.colors = s.triangles.iter().map(|t| rgb.get(t[0] as usize).map_or([0., 0., 0., -1.], |c| [c[0], c[1], c[2], 1.0])).collect();
         } else {
-            scene.warnings.push("Verlaufende Eckpunktfarben der PLY-Datei werden nicht dargestellt.".into());
+            scene.warnings.push("Blended vertex colours of the PLY file are not displayed.".into());
         }
     }
     let m = scene.mesh(s);

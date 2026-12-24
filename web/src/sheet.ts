@@ -7,7 +7,9 @@ import { DENSITIES, lookName } from './materials';
 import { mainText } from './measure';
 import { clipText, Pdf, textWidth, wrapText, type Ink } from './pdf';
 import * as s from './state';
-import { VIEWS, type StandardView } from './viewer/camera';
+import type { StandardView } from './viewer/camera';
+import { locale, say, tr } from './i18n';
+import { FILE, inside, outside } from './frame';
 
 export interface SheetText { title: string; number: string; remark: string }
 
@@ -28,14 +30,14 @@ async function toCanvas(url: string): Promise<HTMLCanvasElement | null> {
 }
 
 export async function makeSheet({ title, number, remark }: SheetText) {
-  const viewer = s.getViewer(), { settings: u, measurements, docs, materials, active } = s.useStore.getState();
+  const viewer = s.getViewer(), { settings: u, measurements, docs, materials, active, frame } = s.useStore.getState();
   if (!viewer) return;
   const nodes = viewer.visible();
-  if (!nodes.length) throw new Error('Es ist kein Bauteil sichtbar.');
-  const p: Properties = await api.properties(nodes), { sheet } = u;
+  if (!nodes.length) throw new Error(tr('No part is visible.', 'Es ist kein Bauteil sichtbar.'));
+  const p: Properties = await api.properties(nodes, frame === FILE ? undefined : frame), { sheet } = u;
   const logo = sheet.logo ? await toCanvas(sheet.logo) : null;
   const pdf = new Pdf(), len = (v: number) => format(v, 'length', u);
-  const date = new Date().toLocaleDateString('de-DE', { day: '2-digit', month: '2-digit', year: 'numeric' });
+  const date = new Date().toLocaleDateString(locale(), tr('en', 'de') === 'de' ? { day: '2-digit', month: '2-digit', year: 'numeric' } : { day: 'numeric', month: 'short', year: 'numeric' });
   pdf.page();
 
   // Head
@@ -46,7 +48,7 @@ export async function makeSheet({ title, number, remark }: SheetText) {
     right -= logo.width * k + 6;
   }
   pdf.text(clipText(title, 20, right - LEFT, true), LEFT, 21, { size: 20, bold: true });
-  const line = [number && `Artikel ${number}`, sheet.company].filter(Boolean).join('  ·  ');
+  const line = [number && tr(`Item ${number}`, `Artikel ${number}`), sheet.company].filter(Boolean).join('  ·  ');
   pdf.text(clipText(line, 10, right - LEFT), LEFT, 28, { size: 10, ink: SOFT });
   pdf.line(LEFT, 33, RIGHT, 33, 0.5, BLUE);
   let y = 37;
@@ -59,14 +61,14 @@ export async function makeSheet({ title, number, remark }: SheetText) {
   // Views with overall size
   if (sheet.views) {
     const w = 56, h = 44, box = p.box;
-    const views: [StandardView, string, number, number][] = [['front', 'Vorn', 0, 2], ['right', 'Rechts', 1, 2], ['top', 'Oben', 0, 1]];
+    const views: [StandardView, string, number, number][] = [['front', tr('Front', 'Vorn'), 0, 2], ['right', tr('Right', 'Rechts'), 1, 2], ['top', tr('Top', 'Oben'), 0, 1]];
     views.forEach(([name, label, across, up], i) => {
-      const x = LEFT + i * ((WIDTH - w) / 2), v = viewer.picture(900, Math.round((900 * (h - 9)) / (w - 9)), { rotation: VIEWS[name], technical: true, margin: 1.06 });
+      const x = LEFT + i * ((WIDTH - w) / 2), v = viewer.picture(900, Math.round((900 * (h - 9)) / (w - 9)), { rotation: viewer.facing(name), technical: true, margin: 1.06 });
       if (!v) return;
       const [pw, ph] = [w - 9, h - 9];
       pdf.image(v.canvas, x + 9, y, pw, ph);
       const place = (q: Vec3): [number, number] => { const [a, b] = v.at(q); return [x + 9 + (a / v.canvas.width) * pw, y + (b / v.canvas.height) * ph]; };
-      const [a, b] = [place(v.box.min.toArray()), place(v.box.max.toArray())];
+      const [a, b] = [place(outside(box.min, frame)), place(outside(box.max, frame))];
       const [x1, x2, y1, y2] = [Math.min(a[0], b[0]), Math.max(a[0], b[0]), Math.min(a[1], b[1]), Math.max(a[1], b[1])];
       dimension(pdf, [x1, y2 + 5], [x2, y2 + 5], len(box.size[across]), y2 + 1);
       dimension(pdf, [x1 - 5, y2], [x1 - 5, y1], len(box.size[up]), x1 - 1);
@@ -76,18 +78,18 @@ export async function makeSheet({ title, number, remark }: SheetText) {
   }
 
   // Data on the left, measurements on the right
-  const rows: [string, string][] = [['Länge × Breite × Höhe', p.box.size.map((v) => format(v, 'length', u).replace(/ \D+$/, '')).join(' × ') + (u.inch ? ' in' : ' mm')]];
+  const rows: [string, string][] = [[tr('Length × width × height', 'Länge × Breite × Höhe'), p.box.size.map((v) => format(v, 'length', u).replace(/ \D+$/, '')).join(' × ') + (u.inch ? ' in' : ' mm')]];
   if (p.volume !== null) {
-    rows.push(['Volumen', format(p.volume, 'volume', u)]);
+    rows.push([tr('Volume', 'Volumen'), format(p.volume, 'volume', u)]);
     const d = DENSITIES.find(([, v]) => v === u.density);
-    if (d) rows.push(['Material', d[0]], ['Gewicht', format((p.volume / 1000) * d[1], 'mass' as Quantity, u)]);
+    if (d) rows.push([tr('Material', 'Material'), say(d[0])], [tr('Weight', 'Gewicht'), format((p.volume / 1000) * d[1], 'mass' as Quantity, u)]);
   }
-  rows.push(['Oberfläche', format(p.area, 'area', u)]);
+  rows.push([tr('Surface', 'Oberfläche'), format(p.area, 'area', u)]);
   const looks = [...new Set(nodes.map((n) => materials.get(`${n.doc}:${n.node}`)).filter((m) => m && m !== 'none'))].map(lookName);
-  if (looks.length) rows.push(['Ausführung', looks.join(', ')]);
-  if (nodes.length > 1) rows.push(['Bauteile', String(nodes.length)]);
-  rows.push(['Datei', docs.map((d) => d.scene.name).join(', ')]);
-  const list = sheet.measures ? measurements.filter((m) => !m.hidden || m.id === active).map((m): [string, string] => [m.title, m.text ? m.anchor.map(len).join(' / ') : mainText(m, u)]) : [];
+  if (looks.length) rows.push([tr('Finish', 'Ausführung'), looks.join(', ')]);
+  if (nodes.length > 1) rows.push([tr('Parts', 'Bauteile'), String(nodes.length)]);
+  rows.push([tr('File', 'Datei'), docs.map((d) => d.scene.name).join(', ')]);
+  const list = sheet.measures ? measurements.filter((m) => !m.hidden || m.id === active).map((m): [string, string] => [say(m.title), m.text ? inside(m.anchor, frame).map(len).join(' / ') : mainText(m, u)]) : [];
 
   const half = (WIDTH - 8) / 2, STEP = 5.6;
   const table = (head: string, items: [string, string][], x: number, w: number, top: number) => {
@@ -103,11 +105,11 @@ export async function makeSheet({ title, number, remark }: SheetText) {
     return at;
   };
   const room = Math.max(1, Math.floor((END - y - 7) / STEP)), notes = remark.trim() ? wrapText(remark.trim(), 9, half) : [];
-  let left = table('Daten', rows.slice(0, room), LEFT, half, y);
+  let left = table(tr('Data', 'Daten'), rows.slice(0, room), LEFT, half, y);
   if (list.length) {
     let rest = list, x = LEFT + half + 8, top = y, fit = room;
     for (;;) {
-      table(rest === list ? 'Maße' : 'Maße (Fortsetzung)', rest.slice(0, fit), x, half, top);
+      table(rest === list ? tr('Measurements', 'Maße') : tr('Measurements (continued)', 'Maße (Fortsetzung)'), rest.slice(0, fit), x, half, top);
       rest = rest.slice(fit);
       if (!rest.length) break;
       if (x > LEFT && pdf.count > 0) {
@@ -124,18 +126,18 @@ export async function makeSheet({ title, number, remark }: SheetText) {
 
   function remarks(top: number) {
     if (top + 14 > END) { pdf.page(); top = 14; }
-    pdf.text('Bemerkung', LEFT, top + 8, { size: 10.5, bold: true, ink: BLUE });
+    pdf.text(tr('Remark', 'Bemerkung'), LEFT, top + 8, { size: 10.5, bold: true, ink: BLUE });
     notes.slice(0, Math.floor((END - top - 9) / 4.2)).forEach((l, i) => pdf.text(l, LEFT, top + 13 + i * 4.2, { size: 9 }));
     left = top;
   }
 
   for (let i = 0; i < pdf.count; i++) {
-    pdf.text(`Erstellt mit WERKBLICK am ${date}`, LEFT, 289, { size: 7.5, ink: SOFT }, i);
-    if (pdf.count > 1) pdf.text(`Seite ${i + 1} von ${pdf.count}`, RIGHT, 289, { size: 7.5, ink: SOFT, align: 'right' }, i);
+    pdf.text(tr(`Created with WERKBLICK on ${date}`, `Erstellt mit WERKBLICK am ${date}`), LEFT, 289, { size: 7.5, ink: SOFT }, i);
+    if (pdf.count > 1) pdf.text(tr(`Page ${i + 1} of ${pdf.count}`, `Seite ${i + 1} von ${pdf.count}`), RIGHT, 289, { size: 7.5, ink: SOFT, align: 'right' }, i);
   }
-  const name = `${(title || 'Datenblatt').replace(/[\\/:*?"<>|]/g, '_')}.pdf`;
+  const name = `${(title || tr('Data sheet', 'Datenblatt')).replace(/[\\/:*?"<>|]/g, '_')}.pdf`;
   await host.save(pdf.finish(title), name);
-  s.toast(`„${name}“ gespeichert.`);
+  s.toast(tr(`“${name}” saved.`, `„${name}“ gespeichert.`));
 }
 
 /** Dimension line across or upwards; `edge` is where the thin lines to the part begin. */

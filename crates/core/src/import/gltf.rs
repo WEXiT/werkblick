@@ -1,4 +1,5 @@
 use super::*;
+use crate::words::word;
 use base64::Engine;
 use glam::{DMat4, DQuat};
 use serde_json::Value;
@@ -15,7 +16,7 @@ pub fn read(bytes: &[u8], name: &str, dir: &Path) -> Result<RawScene> {
         let mut doc = None;
         while let Some(h) = bytes.get(at..at + 8) {
             let len = u32::from_le_bytes(h[..4].try_into()?) as usize;
-            let data = bytes.get(at + 8..at + 8 + len).context("Die GLB-Datei ist unvollständig")?;
+            let data = bytes.get(at + 8..at + 8 + len).context("The GLB file is incomplete")?;
             match &h[4..8] {
                 b"JSON" => doc = Some(serde_json::from_slice(data)?),
                 b"BIN\0" => embedded = Some(data.to_vec()),
@@ -23,14 +24,14 @@ pub fn read(bytes: &[u8], name: &str, dir: &Path) -> Result<RawScene> {
             }
             at += 8 + len.next_multiple_of(4);
         }
-        doc.context("Die GLB-Datei enthält keine Szene")?
+        doc.context("The GLB file contains no scene")?
     } else {
-        serde_json::from_slice(bytes).context("Die glTF-Datei enthält fehlerhaftes JSON")?
+        serde_json::from_slice(bytes).context("The glTF file contains faulty JSON")?
     };
     for ext in json["extensionsRequired"].as_array().into_iter().flatten().filter_map(Value::as_str) {
         ensure!(
             !matches!(ext, "KHR_draco_mesh_compression" | "EXT_meshopt_compression"),
-            "Komprimierte glTF-Geometrie ({ext}) wird nicht unterstützt"
+            "Compressed glTF geometry ({ext}) is not supported"
         );
     }
     let mut buffers = Vec::new();
@@ -98,7 +99,7 @@ impl Gltf<'_> {
         }
         let id = scene.group(Some(parent), name.clone(), t);
         for (k, (mesh, color)) in prims.iter().enumerate() {
-            scene.leaf(Some(id), format!("{name} – Netz {}", k + 1), *mesh, DAffine3::IDENTITY, *color);
+            scene.leaf(Some(id), format!("{name} – {} {}", word("Mesh", "Netz"), k + 1), *mesh, DAffine3::IDENTITY, *color);
         }
         for c in children {
             self.node(c as usize, id, meshes, scene, depth + 1)?;
@@ -136,8 +137,8 @@ impl Gltf<'_> {
 
     fn accessor(&self, index: usize, comps: usize) -> Result<Vec<f64>> {
         let a = &self.json["accessors"][index];
-        ensure!(a.is_object(), "Ungültiger glTF-Verweis");
-        ensure!(a["sparse"].is_null(), "Dünn besetzte glTF-Daten werden nicht unterstützt");
+        ensure!(a.is_object(), "Invalid glTF reference");
+        ensure!(a["sparse"].is_null(), "Sparse glTF data is not supported");
         let ty = a["componentType"].as_u64().unwrap_or(0);
         let size = match ty {
             5120 | 5121 => 1,
@@ -145,14 +146,14 @@ impl Gltf<'_> {
             5125 | 5126 => 4,
             _ => bail!("Unbekannter glTF-Datentyp"),
         };
-        let view = &self.json["bufferViews"][a["bufferView"].as_u64().context("glTF-Datenblock fehlt")? as usize];
-        let buffer = self.buffers.get(view["buffer"].as_u64().unwrap_or(0) as usize).context("glTF-Puffer fehlt")?;
+        let view = &self.json["bufferViews"][a["bufferView"].as_u64().context("glTF data block missing")? as usize];
+        let buffer = self.buffers.get(view["buffer"].as_u64().unwrap_or(0) as usize).context("glTF buffer missing")?;
         let start = (view["byteOffset"].as_u64().unwrap_or(0) + a["byteOffset"].as_u64().unwrap_or(0)) as usize;
         let stride = view["byteStride"].as_u64().map_or(size * comps, |s| s as usize);
         let count = a["count"].as_u64().unwrap_or(0) as usize;
         let normalized = a["normalized"].as_bool().unwrap_or(false);
         let last = count.checked_sub(1).and_then(|n| n.checked_mul(stride)?.checked_add(start + size * comps)).unwrap_or(0);
-        ensure!(last <= buffer.len(), "Die glTF-Datei ist unvollständig");
+        ensure!(last <= buffer.len(), "The glTF file is incomplete");
         let mut out = Vec::with_capacity(count * comps);
         for i in 0..count {
             for c in 0..comps {

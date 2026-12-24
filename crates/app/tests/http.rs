@@ -201,12 +201,18 @@ fn check_plate(s: &Server, doc: &str, exact: bool) {
     near(&w["thickness"]["value"], 45.0, tol);
     near(&w["clearance"]["a"][0], 45.0, tol);
 
-    let m = s.ok("/api/properties", json!([{"doc": doc, "node": 0}]));
+    let m = s.ok("/api/properties", json!({"nodes": [{"doc": doc, "node": 0}]}));
     near(&m["volume"], area * 20.0, if exact { 1e-5 } else { 25.0 });
     near(&m["centroid"][0], 50.0, 1e-4);
     for (k, v) in [100.0, 60.0, 20.0].into_iter().enumerate() {
         near(&m["box"]["size"][k], v, 1e-5);
         near(&m["minimalBox"]["size"][k], v, 1e-3);
+    }
+    // Coordinate system at the middle of the plate with X along its short side
+    let own = s.ok("/api/properties", json!({"nodes": [{"doc": doc, "node": 0}], "frame": {"origin": [50, 30, 0], "axes": [[0, 1, 0], [-1, 0, 0], [0, 0, 1]]}}));
+    for (k, (lo, hi)) in [(-30.0, 30.0), (-50.0, 50.0), (0.0, 20.0)].into_iter().enumerate() {
+        near(&own["box"]["min"][k], lo, 1e-5);
+        near(&own["box"]["max"][k], hi, 1e-5);
     }
     assert_eq!((m["exact"].clone(), m["closed"].clone()), (json!(exact), json!(true)));
 }
@@ -226,7 +232,7 @@ fn step_and_brep_plate() {
     }
     // IGES has no solids: the faces are sewn back together.
     let doc = s.import(&s.fixture("plate", "platte.igs", 0)).unwrap();
-    let m = s.ok("/api/properties", json!([{"doc": doc, "node": 0}]));
+    let m = s.ok("/api/properties", json!({"nodes": [{"doc": doc, "node": 0}]}));
     near(&m["volume"], 20.0 * (6000.0 - 25.0 * std::f64::consts::PI), 1e-2);
 }
 
@@ -324,7 +330,7 @@ fn assembly_placement_and_section() {
     assert_eq!(c.meta["parts"].as_array().unwrap().len(), 1);
     near(&c.meta["area"], 6000.0 - 25.0 * std::f64::consts::PI, 1.0);
 
-    let m = s.ok("/api/properties", json!((3..7).map(|n| json!({"doc": doc, "node": n})).collect::<Vec<_>>()));
+    let m = s.ok("/api/properties", json!({"nodes": (3..7).map(|n| json!({"doc": doc, "node": n})).collect::<Vec<_>>()}));
     near(&m["volume"], 4.0 * 16.0 * std::f64::consts::PI * 30.0, 1e-5);
     near(&m["box"]["size"][0], 44.0, 1e-5);
 }
@@ -384,7 +390,7 @@ fn bad_input_and_foreign_requests() {
         .unwrap();
     assert_eq!(good.status().as_u16(), 200);
     assert_ne!(s.get("/api/documents/..%2F..%2Fx/scene").0, 200);
-    assert_eq!(s.post("/api/properties", json!([{"doc": "00", "node": 0}])).0, 422);
+    assert_eq!(s.post("/api/properties", json!({"nodes": [{"doc": "00", "node": 0}]})).0, 422);
 }
 
 #[test]
@@ -408,7 +414,7 @@ fn large_assembly() {
         .map(|n| json!({"doc": doc, "node": n.0}))
         .collect();
     let t = Instant::now();
-    let m = s.ok("/api/properties", json!(nodes));
+    let m = s.ok("/api/properties", json!({"nodes": nodes}));
     println!("exact mass properties of 500 parts: {:?}", t.elapsed());
     assert_eq!((m["closed"].clone(), m["exact"].clone()), (json!(true), json!(true)));
 }

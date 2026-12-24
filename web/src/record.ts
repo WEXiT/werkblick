@@ -2,6 +2,7 @@
 
 import { drawBrand, loadLogo, type Brand } from './brand';
 import type { Viewer } from './viewer/viewer';
+import { tr } from './i18n';
 
 export type VideoFormat = 'wide' | 'square' | 'tall';
 export type VideoQuality = 'small' | 'normal' | 'high';
@@ -28,12 +29,12 @@ const pause = () => new Promise<void>((done) => {
 
 export async function makeVideo(viewer: Viewer, options: VideoOptions, brand: Brand, notes: (ctx: CanvasRenderingContext2D, scale: number) => void, progress: (part: number) => void, signal: AbortSignal): Promise<{ blob: Blob; name: string }> {
   if (typeof VideoEncoder === 'undefined')
-    throw new Error(isSecureContext ? 'Dieser Browser kann keine Videos erstellen. Bitte einen aktuellen Browser wie Chrome, Edge oder Firefox verwenden.' : 'Videos gehen nur, wenn die Adresse mit https:// beginnt.');
+    throw new Error(isSecureContext ? tr('This browser cannot create videos. Please use a current browser such as Chrome, Edge or Firefox.', 'Dieser Browser kann keine Videos erstellen. Bitte einen aktuellen Browser wie Chrome, Edge oder Firefox verwenden.') : tr('Videos only work if the address starts with https://.', 'Videos gehen nur, wenn die Adresse mit https:// beginnt.'));
   const { BufferTarget, CanvasSource, getFirstEncodableVideoCodec, Mp4OutputFormat, Output, WebMOutputFormat } = await import('mediabunny');
   const { width, height, side, frames, bitrate } = plan(options);
   // H.264 in MP4 plays everywhere; the others are for browsers without it.
   const codec = await getFirstEncodableVideoCodec(['avc', 'vp9', 'av1', 'vp8'], { width, height, bitrate });
-  if (!codec) throw new Error('Dieser Browser kann in dieser Größe kein Video erstellen. Bitte eine kleinere Qualität wählen.');
+  if (!codec) throw new Error(tr('This browser cannot create a video in this size. Please choose a lower quality.', 'Dieser Browser kann in dieser Größe kein Video erstellen. Bitte eine kleinere Qualität wählen.'));
   const mp4 = codec === 'avc';
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -64,5 +65,5 @@ export async function makeVideo(viewer: Viewer, options: VideoOptions, brand: Br
   } finally {
     table.end();
   }
-  return { blob: new Blob([target.buffer!], { type: mp4 ? 'video/mp4' : 'video/webm' }), name: mp4 ? '360-Grad.mp4' : '360-Grad.webm' };
+  return { blob: new Blob([target.buffer!], { type: mp4 ? 'video/mp4' : 'video/webm' }), name: mp4 ? tr('360-degrees.mp4', '360-Grad.mp4') : tr('360-degrees.webm', '360-Grad.webm') };
 }

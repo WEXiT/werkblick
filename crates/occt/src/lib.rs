@@ -11,6 +11,8 @@ pub mod ffi {
         relative_deflection: f64,
         /// Angular deflection in radians.
         angular_deflection: f64,
+        /// Language for parts without a name
+        german: bool,
     }
 
     #[derive(Debug, Clone)]

@@ -10,6 +10,8 @@ import wasmUrl from '../../wasm/werkblick.wasm?url';
 import { ApiError, parseContainer, type Backend, type Host, type Job, type Scene } from '../api';
 import { placed } from '../placed';
 import ModuleWorker from './worker?worker&inline';
+import { tr } from '../i18n';
+import { told } from '../told';
 
 const MAX_FILE = 700e6;
 const text = (b: Uint8Array) => new TextDecoder().decode(b);
@@ -23,7 +25,7 @@ function compile(core: Core): Promise<WebAssembly.Module> {
   });
   return module.catch(() => {
     delete compiled[core];
-    throw new ApiError('Der Rechenkern konnte nicht geladen werden. Bitte die Verbindung prüfen und die Seite neu laden.');
+    throw new ApiError(tr('The calculation core could not be loaded. Please check the connection and reload the page.', 'Der Rechenkern konnte nicht geladen werden. Bitte die Verbindung prüfen und die Seite neu laden.'));
   });
 }
 
@@ -44,16 +46,16 @@ class Engine {
       if (data.progress) return w?.progress?.(...(data.progress as [string, number]));
       this.waiting.delete(data.id);
       if (data.crashed) {
-        w?.reject(new ApiError('Dafür reicht der Speicher im Browser nicht aus, oder die Datei ist beschädigt.'));
+        w?.reject(new ApiError(tr('The browser does not have enough memory for this, or the file is damaged.', 'Dafür reicht der Speicher im Browser nicht aus, oder die Datei ist beschädigt.')));
         this.stop();
-      } else if (data.error !== undefined) w?.reject(new ApiError(data.error));
+      } else if (data.error !== undefined) w?.reject(new ApiError(told(data.error)));
       else w?.resolve(data.output);
     };
     this.worker.onerror = () => this.stop();
   }
 
   run(input: Input, progress?: Progress): Promise<Uint8Array[]> {
-    if (this.dead) return Promise.reject(new ApiError('Die Berechnung wurde abgebrochen.'));
+    if (this.dead) return Promise.reject(new ApiError(tr('The calculation was cancelled.', 'Die Berechnung wurde abgebrochen.')));
     return new Promise((resolve, reject) => {
       const id = this.next++;
       this.waiting.set(id, { resolve, reject, progress });
@@ -64,7 +66,7 @@ class Engine {
   stop() {
     this.dead = true;
     this.worker.terminate();
-    this.waiting.forEach((w) => w.reject(new ApiError('Die Berechnung wurde abgebrochen.')));
+    this.waiting.forEach((w) => w.reject(new ApiError(tr('The calculation was cancelled.', 'Die Berechnung wurde abgebrochen.'))));
     this.waiting.clear();
   }
 }
@@ -97,7 +99,7 @@ async function ask(op: string, body: unknown, docs: Iterable<string>): Promise<U
   const { engine, loaded } = measuring;
   for (const id of ids) {
     const d = documents.get(id);
-    if (!d) throw new ApiError('Das Modell ist nicht mehr vorhanden');
+    if (!d) throw new ApiError(tr('The model is no longer available', 'Das Modell ist nicht mehr vorhanden'));
     if (!loaded.has(id)) loaded.set(id, engine.run(['add', id, ...d]));
     await loaded.get(id);
   }
@@ -124,7 +126,7 @@ async function identify(file: File, bytes: Uint8Array<ArrayBuffer>): Promise<str
 async function importFile(entry: { job: Job; engine: Engine | null }, file: File) {
   const update = (patch: Partial<Job>) => { entry.job = { ...entry.job, ...patch }; };
   try {
-    if (file.size > MAX_FILE) throw new ApiError('Die Datei ist für die Browser-Version zu groß (höchstens 700 MB).');
+    if (file.size > MAX_FILE) throw new ApiError(tr('The file is too large for the browser version (700 MB at most).', 'Die Datei ist für die Browser-Version zu groß (höchstens 700 MB).'));
     const kernel = (await api.info()).formats.find((f) => f.extensions.includes(extension(file)))?.kernel;
     const core: Core = kernel ? 'cad' : 'mesh';
     update({ stage: 'read' });
@@ -135,7 +137,7 @@ async function importFile(entry: { job: Job; engine: Engine | null }, file: File
       entry.engine = new Engine(await compile(core), core);
       if (!jobs.has(entry.job.id)) return entry.engine.stop();
       update({ stage: core === 'cad' ? 'transfer' : 'tessellate' });
-      const result = await entry.engine.run(['import', file.name, bytes], (stage, progress) => update({ stage, progress }));
+      const result = await entry.engine.run(['import', file.name, bytes, tr('en', 'de')], (stage, progress) => update({ stage, progress }));
       entry.engine.stop();
       documents.set(id, result);
       sources.set(id, { name: file.name, blob });
@@ -143,7 +145,7 @@ async function importFile(entry: { job: Job; engine: Engine | null }, file: File
     update({ stage: 'done', progress: 1, document: id });
   } catch (e) {
     entry.engine?.stop();
-    update({ stage: 'failed', error: e instanceof ApiError ? e.message : 'Die Datei kann nicht gelesen werden' });
+    update({ stage: 'failed', error: e instanceof ApiError ? e.message : tr('The file cannot be read', 'Die Datei kann nicht gelesen werden') });
   }
 }
 
@@ -174,7 +176,7 @@ export const api: Backend = {
   },
   async job(id) {
     const e = jobs.get(id);
-    if (!e) throw new ApiError('Vorgang nicht gefunden');
+    if (!e) throw new ApiError(tr('Operation not found', 'Vorgang nicht gefunden'));
     if (e.job.stage === 'done' || e.job.stage === 'failed') jobs.delete(id);
     return e.job;
   },
@@ -184,20 +186,20 @@ export const api: Backend = {
   },
   async scene(doc) {
     const d = documents.get(doc);
-    if (!d) throw new ApiError('Das Modell ist nicht mehr vorhanden');
+    if (!d) throw new ApiError(tr('The model is no longer available', 'Das Modell ist nicht mehr vorhanden'));
     return JSON.parse(text(d[0])) as Scene;
   },
   mesh: async (doc) => parseContainer(documents.get(doc)![1].buffer as ArrayBuffer),
   async export(id, doc, options) {
     const d = documents.get(doc);
-    if (!d) throw new ApiError('Das Modell ist nicht mehr vorhanden');
+    if (!d) throw new ApiError(tr('The model is no longer available', 'Das Modell ist nicht mehr vorhanden'));
     // Exact models get a new, finer mesh from the CAD kernel.
     const core: Core = coreOf(doc) === 'cad' || CAD_FORMATS.includes(options.format) ? 'cad' : 'mesh';
     const entry: { job: Job; engine: Engine | null } = { job: { id, name: '', stage: 'write', progress: 0, document: null, error: null }, engine: null };
     jobs.set(id, entry);
     try {
       const module = await compile(core);
-      if (!jobs.has(id)) throw new ApiError('Das Speichern wurde abgebrochen.');
+      if (!jobs.has(id)) throw new ApiError(tr('Saving was cancelled.', 'Das Speichern wurde abgebrochen.'));
       entry.engine = new Engine(module, core);
       return (await entry.engine.run(['export', d[0], d[1], d[2] ?? new Uint8Array(), d[3] ?? new Uint8Array(), JSON.stringify(options)]))[0];
     } finally {
@@ -207,7 +209,7 @@ export const api: Backend = {
   },
   async source(doc) {
     const s = sources.get(doc);
-    if (!s) throw new ApiError('Das Modell ist nicht mehr vorhanden');
+    if (!s) throw new ApiError(tr('The model is no longer available', 'Das Modell ist nicht mehr vorhanden'));
     return s;
   },
   place(doc, moves) {
@@ -233,15 +235,15 @@ export const api: Backend = {
   entity: (p) => json('entity', p, [p]),
   pair: (a, b) => json('pair', { a, b }, [a, b]),
   points: (p) => json('points', p, p),
-  properties: (nodes) => json('properties', nodes, nodes),
+  properties: (nodes, frame) => json('properties', { nodes, frame }, nodes),
   section: async (normal, offset, nodes) =>
     parseContainer((await ask('section', { plane: { normal, offset }, nodes }, nodes.map((n) => n.doc))).buffer as ArrayBuffer),
 };
 
 export const host: Host = {
-  accepts: 'STEP-, STL-, 3MF- oder Werkblick-Datei',
-  privacy: 'Deine Dateien werden nicht hochgeladen, sie bleiben in diesem Browser.',
-  systemTheme: 'Automatisch',
+  accepts: ['STEP, STL, 3MF or Werkblick file', 'STEP-, STL-, 3MF- oder Werkblick-Datei'],
+  privacy: ['Your files are not uploaded, they stay in this browser.', 'Deine Dateien werden nicht hochgeladen, sie bleiben in diesem Browser.'],
+  systemTheme: ['Automatic', 'Automatisch'],
   extras: null,
   start({ canSave }) {
     canSave(true);

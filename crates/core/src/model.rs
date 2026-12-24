@@ -246,10 +246,10 @@ fn lengths(p: &Part) -> [usize; COLS] {
 
 pub fn read_parts(bytes: &[u8]) -> Result<Vec<Part>> {
     let r = Reader::new(bytes)?;
-    let n = r.meta["parts"].as_u64().context("Teileanzahl fehlt")? as usize;
+    let n = r.meta["parts"].as_u64().context("The number of parts is missing")? as usize;
     let table = r.get::<u32>("table")?;
     let origins = r.get::<f64>("origins")?;
-    ensure!(table.len() == (n + 1) * COLS && origins.len() == n * 3, "Cache ist beschädigt");
+    ensure!(table.len() == (n + 1) * COLS && origins.len() == n * 3, "The cache is damaged");
     let mut parts: Vec<Part> = (0..n)
         .map(|i| Part { origin: DVec3::from_slice(&origins[i * 3..]), ..Default::default() })
         .collect();
@@ -258,7 +258,7 @@ pub fn read_parts(bytes: &[u8]) -> Result<Vec<Part>> {
             let all = r.get(stringify!($f))?;
             for (i, p) in parts.iter_mut().enumerate() {
                 let (a, b) = (table[i * COLS + $col] as usize, table[(i + 1) * COLS + $col] as usize);
-                p.$f = all.get(a..b).context("Cache ist beschädigt")?.to_vec();
+                p.$f = all.get(a..b).context("The cache is damaged")?.to_vec();
             }
         )*};
     }
@@ -277,14 +277,14 @@ pub struct Document {
 
 impl Document {
     pub fn new(id: String, scene: SceneFile, parts: Vec<Part>) -> Result<Self> {
-        ensure!(scene.parts.len() == parts.len(), "Cache ist beschädigt");
+        ensure!(scene.parts.len() == parts.len(), "The cache is damaged");
         let world = Self::world(&scene)?;
         Ok(Self { id, scene, parts, world })
     }
 
     /// The same parts in other places.
     pub fn place(&mut self, scene: SceneFile) -> Result<()> {
-        ensure!(scene.parts.len() == self.parts.len() && scene.nodes.len() == self.scene.nodes.len(), "Ungültiger Aufruf");
+        ensure!(scene.parts.len() == self.parts.len() && scene.nodes.len() == self.scene.nodes.len(), "Invalid call");
         self.world = Self::world(&scene)?;
         self.scene = scene;
         Ok(())
@@ -295,17 +295,17 @@ impl Document {
         for (i, n) in scene.nodes.iter().enumerate() {
             let local = affine(&n.transform);
             world.push(match n.parent {
-                Some(p) => *world.get(p as usize).filter(|_| (p as usize) < i).context("Ungültiger Baugruppenbaum")? * local,
+                Some(p) => *world.get(p as usize).filter(|_| (p as usize) < i).context("Invalid assembly tree")? * local,
                 None => local,
             });
-            ensure!(n.part.map_or(true, |p| (p as usize) < scene.parts.len()), "Ungültige Bauteilreferenz");
+            ensure!(n.part.map_or(true, |p| (p as usize) < scene.parts.len()), "Invalid part reference");
         }
         Ok(world)
     }
 
     pub fn part_of(&self, node: u32) -> Result<(usize, &Part, &DAffine3)> {
-        let n = self.scene.nodes.get(node as usize).context("Bauteil existiert nicht")?;
-        let part = n.part.context("Das Element ist eine Baugruppe")? as usize;
+        let n = self.scene.nodes.get(node as usize).context("The part does not exist")?;
+        let part = n.part.context("The element is an assembly")? as usize;
         Ok((part, &self.parts[part], &self.world[node as usize]))
     }
 

@@ -1,6 +1,7 @@
 // The user's own tags and the places marked with them.
 
 import type { Pick, Vec3 } from './api';
+import type { Language } from './i18n';
 
 /** `text`: show the name beside each marked place. */
 export interface Tag { id: string; name: string; color: string; hidden: boolean; text: boolean }
@@ -9,7 +10,10 @@ export interface Mark { id: string; tag: string; pick: Pick; /** Where it was ma
 export const PALETTE = ['#e5484d', '#f2a516', '#f2d93b', '#3fae5a', '#27a5a0', '#3d86e0', '#8a63d2', '#d6569b', '#8a5a3c', '#5d6b78', '#c9d1d8', '#262b30'];
 
 const STORAGE = 'werkblick.tags';
-const START: Tag[] = [['Wichtig', 0], ['Prüfen', 1], ['In Ordnung', 3]].map(([name, i], n) => ({ id: `t${n}`, name: name as string, color: PALETTE[i as number], hidden: false, text: true }));
+const NAMES = [['Important', 'Wichtig'], ['Check', 'Prüfen'], ['OK', 'In Ordnung']] as const;
+const START: Tag[] = NAMES.map((name, i) => ({ id: `t${i}`, name: name[0], color: PALETTE[[0, 1, 3][i]], hidden: false, text: true }));
+/** The tags everybody starts with, as long as they have not been renamed */
+export const translated = (tags: Tag[], to: Language): Tag[] => tags.map((t) => { const known = NAMES.find((n) => (n as readonly string[]).includes(t.name)); return known ? { ...t, name: known[to === 'de' ? 1 : 0] } : t; });
 
 /** Tags outlast the session; marks belong to the opened file. */
 export function loadTags(): { tags: Tag[]; tag: string } {

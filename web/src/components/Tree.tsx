@@ -1,6 +1,7 @@
 import { Box, ChevronDown, ChevronRight, Component, Eye, EyeOff, X } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import * as s from '../state';
+import { tr } from '../i18n';
 
 const ROW = 26;
 
@@ -63,9 +64,9 @@ export function Tree({ onOpen }: { onOpen(): void }) {
   const first = Math.max(0, Math.floor(scroll / ROW) - 8), last = Math.min(rows.length, first + Math.ceil(height / ROW) + 16);
 
   return (
-    <aside className="panel tree" aria-label="Modellbaum">
-      <h2>Modell</h2>
-      {docs.length > 0 && <input type="search" placeholder="Bauteil suchen" aria-label="Bauteil suchen" value={query} onChange={(e) => setQuery(e.target.value)} />}
+    <aside className="panel tree" aria-label={tr('Model tree', 'Modellbaum')}>
+      <h2>{tr('Model', 'Modell')}</h2>
+      {docs.length > 0 && <input type="search" placeholder={tr('Search part', 'Bauteil suchen')} aria-label={tr('Search part', 'Bauteil suchen')} value={query} onChange={(e) => setQuery(e.target.value)} />}
       <div className="rows" ref={list} onScroll={(e) => setScroll(e.currentTarget.scrollTop)} role="tree">
         <div style={{ height: rows.length * ROW }}>
           {rows.slice(first, last).map((r, k) => {
@@ -86,18 +87,18 @@ export function Tree({ onOpen }: { onOpen(): void }) {
                 onDoubleClick={() => s.getViewer()?.fit(new Set(r.leaves))}
               >
                 {r.branch
-                  ? <button className="twist" aria-label={closed.has(key) ? 'Aufklappen' : 'Zuklappen'} onClick={(e) => { e.stopPropagation(); toggle(key); }}>{closed.has(key) ? <ChevronRight /> : <ChevronDown />}</button>
+                  ? <button className="twist" aria-label={closed.has(key) ? tr('Expand', 'Aufklappen') : tr('Collapse', 'Zuklappen')} onClick={(e) => { e.stopPropagation(); toggle(key); }}>{closed.has(key) ? <ChevronRight /> : <ChevronDown />}</button>
                   : <span className="twist" />}
                 {r.root ? null : r.branch ? <Component /> : <Box />}
                 <span className="name" title={r.name}>{r.name}</span>
-                <button aria-label={off ? `${r.name} einblenden` : `${r.name} ausblenden`} title={off ? 'Einblenden' : 'Ausblenden'} className="eye" onClick={(e) => { e.stopPropagation(); s.setHidden(r.leaves, !off); }}>{off ? <EyeOff /> : <Eye />}</button>
-                {r.root && <button className="eye" aria-label={`${r.name} schließen`} title="Datei schließen" onClick={(e) => { e.stopPropagation(); s.closeDoc(r.doc); }}><X /></button>}
+                <button aria-label={off ? tr(`Show ${r.name}`, `${r.name} einblenden`) : tr(`Hide ${r.name}`, `${r.name} ausblenden`)} title={off ? tr('Show', 'Einblenden') : tr('Hide', 'Ausblenden')} className="eye" onClick={(e) => { e.stopPropagation(); s.setHidden(r.leaves, !off); }}>{off ? <EyeOff /> : <Eye />}</button>
+                {r.root && <button className="eye" aria-label={tr(`Close ${r.name}`, `${r.name} schließen`)} title={tr('Close file', 'Datei schließen')} onClick={(e) => { e.stopPropagation(); s.closeDoc(r.doc); }}><X /></button>}
               </div>
             );
           })}
         </div>
-        {!docs.length && <p className="note">Noch keine Datei geöffnet. <button className="link" onClick={onOpen}>Datei wählen</button></p>}
-        {docs.length > 0 && query && rows.length === docs.length && <p className="note">Kein Bauteil heißt so.</p>}
+        {!docs.length && <p className="note">{tr('No file open yet. ', 'Noch keine Datei geöffnet. ')}<button className="link" onClick={onOpen}>{tr('Choose file', 'Datei wählen')}</button></p>}
+        {docs.length > 0 && query && rows.length === docs.length && <p className="note">{tr('No part has this name.', 'Kein Bauteil heißt so.')}</p>}
       </div>
     </aside>
   );

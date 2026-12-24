@@ -14,7 +14,7 @@ use std::time::Duration;
 use werkblick_core::section::Plane;
 use werkblick_core::{assemble, import, model, SceneFile};
 use werkblick_measure::protocol::{Kernel, Reply, Request};
-use werkblick_measure::{Library, Loaded, Measurer, NodeRef, Pick};
+use werkblick_measure::{Library, Loaded, Measurer, NodeRef, Pick, Selection};
 
 /// Meshes carry no exact geometry, so nothing ever asks for the kernel.
 #[cfg(not(feature = "cad"))]
@@ -23,14 +23,14 @@ struct Exact;
 #[cfg(not(feature = "cad"))]
 impl Exact {
     fn add(&self, _: &str, _: &[u8]) -> Result<()> {
-        bail!("Exakte CAD-Geometrie steht hier nicht zur Verfügung")
+        bail!("Exact CAD geometry is not available here")
     }
     fn remove(&self, _: &str) {}
 }
 #[cfg(not(feature = "cad"))]
 impl Kernel for Shared {
     fn call(&self, _: &Request, _: Duration) -> Result<Reply> {
-        bail!("Exakte CAD-Geometrie steht hier nicht zur Verfügung")
+        bail!("Exact CAD geometry is not available here")
     }
 }
 
@@ -50,7 +50,7 @@ impl Default for Exact {
         let shapes = Mutex::new(werkblick_cad::Shapes::new(move |r| {
             let all = source.lock().unwrap();
             let range = r.offset as usize..(r.offset + r.len) as usize;
-            Ok(all.get(&r.dir).and_then(|b| b.get(range)).context("Das Modell ist nicht mehr vorhanden")?.to_vec())
+            Ok(all.get(&r.dir).and_then(|b| b.get(range)).context("The model is no longer available")?.to_vec())
         }));
         Self { stored, shapes }
     }
@@ -79,7 +79,7 @@ struct Shared(#[cfg_attr(not(feature = "cad"), allow(dead_code))] Arc<Exact>);
 struct Documents(Mutex<HashMap<String, Arc<Loaded>>>);
 impl Library for Documents {
     fn load(&self, id: &str) -> Result<Arc<Loaded>> {
-        self.0.lock().unwrap().get(id).cloned().context("Das Modell ist nicht mehr vorhanden")
+        self.0.lock().unwrap().get(id).cloned().context("The model is no longer available")
     }
 }
 
@@ -115,7 +115,7 @@ struct Section {
 impl Session {
     /// The first input names the operation.
     pub fn run(&self, input: &[Vec<u8>]) -> Result<Vec<Vec<u8>>> {
-        let arg = |i: usize| input.get(i).map(Vec::as_slice).context("Ungültiger Aufruf");
+        let arg = |i: usize| input.get(i).map(Vec::as_slice).context("Invalid call");
         let text = |i: usize| Ok::<_, anyhow::Error>(std::str::from_utf8(arg(i)?)?);
         let m = &self.measure;
         let one = |v: Vec<u8>| Ok(vec![v]);
@@ -131,7 +131,8 @@ impl Session {
             }
             "import" => {
                 let (name, bytes) = (text(1)?, arg(2)?);
-                let format = import::format_of(Path::new(name)).context("Dieses Dateiformat wird nicht unterstützt")?;
+                werkblick_core::words::set_german(text(3)? == "de");
+                let format = import::format_of(Path::new(name)).context("This file format is not supported")?;
                 #[cfg(feature = "cad")]
                 if let import::Reader::Kernel(kind) = format.reader {
                     return import_cad(name, bytes, kind, format);
@@ -163,7 +164,7 @@ impl Session {
             }
             "add" => {
                 let scene: SceneFile = serde_json::from_slice(arg(2)?)?;
-                ensure!(scene.version == model::CACHE_VERSION, "Ungültiger Aufruf");
+                ensure!(scene.version == model::CACHE_VERSION, "Invalid call");
                 if scene.exact {
                     self.exact.add(text(1)?, arg(5)?)?;
                 }
@@ -175,8 +176,8 @@ impl Session {
             "place" => {
                 let scene: SceneFile = serde_json::from_slice(arg(2)?)?;
                 let mut documents = self.documents.0.lock().unwrap();
-                let l = documents.get_mut(text(1)?).context("Das Modell ist nicht mehr vorhanden")?;
-                Arc::get_mut(l).context("Das Modell wird gerade benutzt")?.doc.place(scene)?;
+                let l = documents.get_mut(text(1)?).context("The model is no longer available")?;
+                Arc::get_mut(l).context("The model is in use at the moment")?.doc.place(scene)?;
                 Ok(vec![])
             }
             "remove" => {
@@ -194,12 +195,15 @@ impl Session {
                 let w: Wall = serde_json::from_slice(arg(1)?)?;
                 one(to_vec(&m.wall(&w.pick, &w.visible)?)?)
             }
-            "properties" => one(to_vec(&m.properties(&serde_json::from_slice::<Vec<NodeRef>>(arg(1)?)?)?)?),
+            "properties" => {
+                let s: Selection = serde_json::from_slice(arg(1)?)?;
+                one(to_vec(&m.properties(&s.nodes, s.frame.as_ref())?)?)
+            }
             "section" => {
                 let s: Section = serde_json::from_slice(arg(1)?)?;
                 one(m.section(s.plane, &s.nodes)?)
             }
-            other => bail!("Unbekannter Aufruf '{other}'"),
+            other => bail!("Unknown call '{other}'"),
         }
     }
 }

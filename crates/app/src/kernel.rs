@@ -34,7 +34,7 @@ impl Kernel for KernelProcess {
         if slot.is_none() {
             *slot = Some(start()?);
         }
-        let p = slot.as_mut().context("CAD-Kernel nicht verfügbar")?;
+        let p = slot.as_mut().context("The CAD kernel is not available")?;
         let sent = writeln!(p.stdin, "{}", serde_json::to_string(request)?).and_then(|_| p.stdin.flush());
         let line = match sent {
             Ok(()) => p.lines.recv_timeout(timeout).ok(),
@@ -43,7 +43,7 @@ impl Kernel for KernelProcess {
         let Some(line) = line else {
             // Crashed or hanging: the next call gets a fresh process.
             *slot = None;
-            bail!("Der CAD-Kernel konnte diese Berechnung nicht ausführen");
+            bail!("The CAD kernel could not carry out this calculation");
         };
         match serde_json::from_str(&line)? {
             Reply::Error(e) => bail!(e),
@@ -59,7 +59,7 @@ fn start() -> Result<Process> {
         .stdout(Stdio::piped())
         .stderr(Stdio::null())
         .spawn()
-        .context("Der CAD-Kernel konnte nicht gestartet werden")?;
+        .context("The CAD kernel could not be started")?;
     let stdin = child.stdin.take().context("stdin")?;
     let stdout = child.stdout.take().context("stdout")?;
     let (tx, lines) = channel();

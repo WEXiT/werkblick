@@ -127,7 +127,7 @@ impl Store {
     }
 
     async fn run(&self, job: &str, file: &Path, name: &str) -> Result<String> {
-        import::format_of(file).context("Dieses Dateiformat wird nicht unterstützt")?;
+        import::format_of(file).context("This file format is not supported")?;
         let _slot = self.slots.acquire().await?;
         let source = file.to_path_buf();
         let id = tokio::task::spawn_blocking(move || fingerprint(&source)).await??;
@@ -148,7 +148,7 @@ impl Store {
             .stderr(Stdio::null())
             .kill_on_drop(true)
             .spawn()
-            .context("Der Import konnte nicht gestartet werden")?;
+            .context("The import could not be started")?;
         let mut lines = BufReader::new(child.stdout.take().context("stdout")?).split(b'\n');
         let mut error = None;
         while let Some(line) = lines.next_segment().await? {
@@ -168,23 +168,23 @@ impl Store {
         if let Some(e) = error {
             anyhow::bail!(e);
         }
-        ensure!(status.success(), "Die Datei ist beschädigt oder zu komplex: Der Import wurde unerwartet beendet");
+        ensure!(status.success(), "The file is damaged or too complex: the import ended unexpectedly");
         if self.scene_file(&id).is_err() {
             let _ = std::fs::remove_dir_all(&dir);
-            std::fs::rename(&part.0, &dir).context("Der Zwischenspeicher ist nicht beschreibbar")?;
+            std::fs::rename(&part.0, &dir).context("The cache cannot be written to")?;
         }
         Ok(id)
     }
 
     fn dir(&self, id: &str) -> Result<PathBuf> {
-        ensure!(!id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit()), "Ungültige Dokumentkennung");
+        ensure!(!id.is_empty() && id.len() <= 64 && id.bytes().all(|b| b.is_ascii_hexdigit()), "Invalid document identifier");
         Ok(self.root.join("cache").join(id))
     }
 
     pub fn scene_file(&self, id: &str) -> Result<SceneFile> {
-        let bytes = std::fs::read(self.dir(id)?.join("scene.json")).context("Das Modell ist nicht mehr vorhanden")?;
+        let bytes = std::fs::read(self.dir(id)?.join("scene.json")).context("The model is no longer available")?;
         let scene: SceneFile = serde_json::from_slice(&bytes)?;
-        ensure!(scene.version == CACHE_VERSION, "Der Zwischenspeicher ist veraltet");
+        ensure!(scene.version == CACHE_VERSION, "The cache is out of date");
         Ok(scene)
     }
 
@@ -255,7 +255,7 @@ fn fingerprint(file: &Path) -> Result<String> {
     }
     let mut buf = vec![0; 1 << 20];
     for f in files {
-        let mut r = std::fs::File::open(&f).context("Die Datei kann nicht gelesen werden")?;
+        let mut r = std::fs::File::open(&f).context("The file cannot be read")?;
         loop {
             let n = r.read(&mut buf)?;
             if n == 0 {

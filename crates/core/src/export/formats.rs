@@ -45,7 +45,7 @@ fn xml(s: &str) -> String {
 fn line(s: &str) -> String {
     let s: String = s.chars().map(|c| if c.is_control() { ' ' } else { c }).collect();
     let s = s.trim();
-    if s.is_empty() { "Bauteil".into() } else { s.into() }
+    if s.is_empty() { crate::words::word("Part", "Bauteil").into() } else { s.into() }
 }
 
 /// Distinct colours in order of appearance
@@ -67,7 +67,7 @@ fn floats(out: &mut Vec<u8>, p: DVec3) {
 pub fn stl(list: &List) -> Vec<u8> {
     let n: usize = list.iter().map(|(_, b)| b.tris.len()).sum();
     let mut out = Vec::with_capacity(84 + n * 50);
-    out.extend(b"Werkblick, Einheit Millimeter");
+    out.extend(b"Werkblick, unit millimetre");
     out.resize(80, b' ');
     out.extend((n as u32).to_le_bytes());
     for (_, b) in list {
@@ -83,7 +83,7 @@ pub fn stl(list: &List) -> Vec<u8> {
 
 /// Colours stand behind the coordinates, so that one file is enough.
 pub fn obj(list: &List) -> String {
-    let mut s = String::from("# Werkblick, Einheit Millimeter\n");
+    let mut s = String::from("# Werkblick, unit millimetre\n");
     let (mut v, mut n) = (1, 1);
     for (item, b) in list {
         let (points, tris) = b.colored(item);
@@ -187,7 +187,7 @@ pub fn ply(list: &List) -> Vec<u8> {
     let colored = parts.iter().any(|p| p.0.iter().any(|v| v.1.is_some()));
     let (v, f) = parts.iter().fold((0, 0), |a, p| (a.0 + p.0.len(), a.1 + p.1.len()));
     let rgb = if colored { "property uchar red\nproperty uchar green\nproperty uchar blue\n" } else { "" };
-    let mut out = format!("ply\nformat binary_little_endian 1.0\ncomment Werkblick, Einheit Millimeter\nelement vertex {v}\nproperty float x\nproperty float y\nproperty float z\n{rgb}element face {f}\nproperty list uchar int vertex_indices\nend_header\n").into_bytes();
+    let mut out = format!("ply\nformat binary_little_endian 1.0\ncomment Werkblick, unit millimetre\nelement vertex {v}\nproperty float x\nproperty float y\nproperty float z\n{rgb}element face {f}\nproperty list uchar int vertex_indices\nend_header\n").into_bytes();
     for (p, c) in parts.iter().flat_map(|p| &p.0) {
         floats(&mut out, *p);
         if colored {
@@ -289,7 +289,7 @@ pub fn glb(list: &List, name: &str) -> Result<Vec<u8>> {
     let mut text = serde_json::to_vec(&doc)?;
     text.resize(text.len().next_multiple_of(4), b' ');
     let total = 28 + text.len() + bin.len();
-    ensure!(total < u32::MAX as usize, "Das Modell ist zu groß für eine glTF-Datei");
+    ensure!(total < u32::MAX as usize, "The model is too large for a glTF file");
     let mut out = Vec::with_capacity(total);
     out.extend(b"glTF");
     out.extend([2, total as u32].iter().flat_map(|v: &u32| v.to_le_bytes()));
@@ -363,7 +363,7 @@ pub fn dae(list: &List, date: &str) -> String {
 }
 
 pub fn vrml(list: &List) -> String {
-    let mut s = String::from("#VRML V2.0 utf8\n# Werkblick, Einheit Millimeter\n");
+    let mut s = String::from("#VRML V2.0 utf8\n# Werkblick, unit millimetre\n");
     let mut names = std::collections::HashSet::new();
     for (item, b) in list {
         let c = item.at(0).unwrap_or(GREY);
@@ -471,6 +471,6 @@ pub fn tds(list: &List) -> Result<Vec<u8>> {
         }
     }
     let main = [chunk(0x0002, &3u32.to_le_bytes()), chunk(0x3D3D, &edit)].concat();
-    ensure!(main.len() < u32::MAX as usize - 6, "Das Modell ist zu groß für eine 3DS-Datei");
+    ensure!(main.len() < u32::MAX as usize - 6, "The model is too large for a 3DS file");
     Ok(chunk(0x4D4D, &main))
 }

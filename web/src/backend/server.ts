@@ -1,17 +1,19 @@
 // Windows program: imports and measurements run in the local server.
 
 import { ApiError, parseContainer, type Backend, type Host } from '../api';
+import { tr } from '../i18n';
+import { told } from '../told';
 
 async function request(path: string, init?: RequestInit): Promise<Response> {
   let r: Response;
   try {
     r = await fetch(path, init);
   } catch {
-    throw new ApiError('Werkblick wurde beendet. Bitte das Programm neu starten.');
+    throw new ApiError(tr('Werkblick has been closed. Please restart the program.', 'Werkblick wurde beendet. Bitte das Programm neu starten.'));
   }
   if (r.ok) return r;
   const body = await r.json().catch(() => null) as { error?: string } | null;
-  throw new ApiError(body?.error ?? `Serverfehler (${r.status})`);
+  throw new ApiError((body?.error && told(body.error)) || tr(`Server error (${r.status})`, `Serverfehler (${r.status})`));
 }
 
 const get = async <T>(path: string): Promise<T> => (await request(path)).json();
@@ -30,7 +32,7 @@ export const api: Backend = {
   entity: (p) => post('/api/measure/entity', p),
   pair: (a, b) => post('/api/measure/pair', { a, b }),
   points: (p) => post('/api/measure/points', p),
-  properties: (nodes) => post('/api/properties', nodes),
+  properties: (nodes, frame) => post('/api/properties', { nodes, frame }),
   section: async (normal, offset, nodes) =>
     parseContainer(await (await send('/api/section', { plane: { normal, offset }, nodes })).arrayBuffer()),
   import: async (files) => {
@@ -41,9 +43,9 @@ export const api: Backend = {
 };
 
 export const host: Host = {
-  accepts: 'STEP-, STL- oder 3MF-Datei',
-  privacy: 'Alle Dateien bleiben auf diesem PC.',
-  systemTheme: 'Wie Windows',
+  accepts: ['STEP, STL or 3MF file', 'STEP-, STL- oder 3MF-Datei'],
+  privacy: ['All files stay on this PC.', 'Alle Dateien bleiben auf diesem PC.'],
+  systemTheme: ['Same as Windows', 'Wie Windows'],
   extras: null,
   start({ follow, offline, canSave }) {
     canSave(true);

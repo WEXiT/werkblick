@@ -45,7 +45,7 @@ pub fn import(
         file = work.join("unpacked.step");
         std::fs::write(&file, mesh::inflate(&std::fs::read(input)?)?)?;
     }
-    let opt = occt::ImportOptions { relative_deflection: 0.0008, angular_deflection: 0.25 };
+    let opt = occt::ImportOptions { relative_deflection: 0.0008, angular_deflection: 0.25, german: werkblick_core::words::german() };
     let imported = occt::import_document(&file.to_string_lossy(), kind, &opt);
     if file != input {
         let _ = std::fs::remove_file(&file);
@@ -93,7 +93,7 @@ pub fn import(
     }
     shapes.flush()?;
     if failed > 0 {
-        scene.warnings.push(format!("{failed} fehlerhafte Fläche(n) konnten nicht dargestellt werden."));
+        scene.warnings.push(format!("{failed} faulty face(s) could not be displayed."));
     }
     Ok(parts)
 }

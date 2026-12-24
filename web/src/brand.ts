@@ -1,6 +1,8 @@
 // Logo in a corner and a line of text at the bottom, the same in videos and in the running presentation.
 
-export const CORNERS = [['tl', 'Oben links'], ['tr', 'Oben rechts'], ['bl', 'Unten links'], ['br', 'Unten rechts']] as const;
+import type { Text } from './i18n';
+
+export const CORNERS: ['tl' | 'tr' | 'bl' | 'br', Text][] = [['tl', ['Top left', 'Oben links']], ['tr', ['Top right', 'Oben rechts']], ['bl', ['Bottom left', 'Unten links']], ['br', ['Bottom right', 'Unten rechts']]];
 export interface Brand { logo: string; corner: (typeof CORNERS)[number][0]; text: string }
 export const NO_BRAND: Brand = { logo: '', corner: 'tl', text: '' };
 

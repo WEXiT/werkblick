@@ -32,7 +32,7 @@ fn on_big_stack(f: impl FnOnce() -> Result<()> + Send + 'static) -> Result<()> {
 
 /// `<input> <output dir> <display name>`
 pub fn import(args: &[String]) -> Result<()> {
-    let [input, output, name] = args else { bail!("Ungültiger Aufruf") };
+    let [input, output, name] = args else { bail!("Invalid call") };
     let (input, output, name) = (input.clone(), output.clone(), name.clone());
     // Quit together with the server: its end closes our stdin.
     std::thread::spawn(|| {
@@ -48,7 +48,7 @@ pub fn import(args: &[String]) -> Result<()> {
 }
 
 fn run_import(input: &Path, output: &Path, name: &str) -> Result<()> {
-    let format = mesh::format_of(input).context("Dieses Dateiformat wird nicht unterstützt")?;
+    let format = mesh::format_of(input).context("This file format is not supported")?;
     std::fs::create_dir_all(output)?;
     progress("read", 0.0);
     let mut scene = SceneFile {

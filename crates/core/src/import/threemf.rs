@@ -12,7 +12,7 @@ enum Object {
 type Objects = HashMap<(String, String), (String, Object)>;
 
 pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
-    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).context("Die Datei ist kein gültiges 3MF-Archiv")?;
+    let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes)).context("The file is not a valid 3MF archive")?;
     let mut files: Vec<(String, String)> = Vec::new();
     for i in 0..zip.len() {
         let f = zip.by_index(i)?;
@@ -23,7 +23,7 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
             files.push((path, s));
         }
     }
-    ensure!(!files.is_empty(), "Das 3MF-Archiv enthält kein Modell");
+    ensure!(!files.is_empty(), "The 3MF archive contains no model");
     let mut scene = RawScene::default();
     let mut objects = Objects::new();
     let mut items: Vec<((String, String), DAffine3)> = Vec::new();
@@ -72,7 +72,7 @@ fn place(
 ) -> Result<()> {
     ensure!(depth < 64, "Zu tief verschachtelte 3MF-Objekte");
     let Some((label, object)) = objects.get(key) else {
-        scene.warnings.push(format!("3MF-Objekt {} fehlt.", key.1));
+        scene.warnings.push(format!("3MF object {} is missing.", key.1));
         return Ok(());
     };
     let label = if label.is_empty() { format!("{fallback} {}", key.1) } else { label.clone() };
@@ -131,7 +131,7 @@ fn collect(root: &Xml, path: &str, scene: &mut RawScene, objects: &mut Objects) 
                 }
                 let mut any = false;
                 for t in children(&mesh, "triangles").flat_map(|v| children(&v, "triangle").collect::<Vec<_>>()) {
-                    let c = |k| t.attribute(k).and_then(|x: &str| x.trim().parse::<u32>().ok()).context("Ungültiges 3MF-Dreieck");
+                    let c = |k| t.attribute(k).and_then(|x: &str| x.trim().parse::<u32>().ok()).context("Invalid 3MF triangle");
                     s.triangles.push([c("v1")?, c("v2")?, c("v3")?]);
                     let own = t
                         .attribute("p1")

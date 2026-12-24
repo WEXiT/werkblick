@@ -1,6 +1,6 @@
 ﻿<#
-  Lädt Open CASCADE Technology 8.0.2 (Quelltext), prüft die Prüfsumme und baut
-  nur die benötigten Bibliotheken. Einmalig nötig, dauert je nach PC 10-40 Minuten.
+  Downloads Open CASCADE Technology 8.0.2 (source code), verifies the checksum and
+  builds only the libraries needed. Needed once, takes 10-40 minutes depending on the PC.
 #>
 param([string]$BuildDir = "$HOME\.werkblick-build")
 $ErrorActionPreference = 'Stop'
@@ -12,19 +12,19 @@ if (-not (Test-Path $archive)) {
     $ProgressPreference = 'SilentlyContinue'
     Invoke-WebRequest -UseBasicParsing "https://github.com/Open-Cascade-SAS/OCCT/archive/refs/tags/$version.tar.gz" -OutFile $archive
 }
-if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $sha) { throw "Prüfsumme von $archive stimmt nicht. Bitte die Datei löschen und erneut versuchen." }
+if ((Get-FileHash $archive -Algorithm SHA256).Hash -ne $sha) { throw "The checksum of $archive does not match. Please delete the file and try again." }
 
 $source = Join-Path $BuildDir 'occt-src'
 if (-not (Test-Path "$source\CMakeLists.txt")) {
     New-Item -ItemType Directory -Force $source | Out-Null
     & "$env:SystemRoot\System32\tar.exe" -xzf $archive -C $source --strip-components=1
-    if ($LASTEXITCODE) { throw 'Das Archiv konnte nicht entpackt werden.' }
+    if ($LASTEXITCODE) { throw 'The archive could not be unpacked.' }
 }
 
 $where = "${env:ProgramFiles(x86)}\Microsoft Visual Studio\Installer\vswhere.exe"
-if (-not (Test-Path $where)) { throw 'Visual Studio Build Tools mit "Desktopentwicklung mit C++" fehlen.' }
+if (-not (Test-Path $where)) { throw 'The Visual Studio Build Tools with "Desktop development with C++" are missing.' }
 $vs = & $where -latest -products * -requires Microsoft.VisualStudio.Component.VC.Tools.x86.x64 -property installationPath
-if (-not $vs) { throw 'Die Komponente "MSVC C++ x64/x86-Buildtools" fehlt in den Visual Studio Build Tools.' }
+if (-not $vs) { throw 'The component "MSVC C++ x64/x86 build tools" is missing in the Visual Studio Build Tools.' }
 cmd /c "`"$vs\VC\Auxiliary\Build\vcvars64.bat`" >nul && set" | ForEach-Object {
     if ($_ -match '^([^=]+)=(.*)$') { Set-Item "env:$($matches[1])" $matches[2] }
 }
@@ -36,7 +36,7 @@ $options = @("-DCMAKE_BUILD_TYPE=Release", "-DBUILD_LIBRARY_TYPE=Shared", "-DINS
 $options += 'FoundationClasses', 'ModelingData', 'ModelingAlgorithms', 'Visualization', 'ApplicationFramework', 'DataExchange', 'DETools', 'Draw' | ForEach-Object { "-DBUILD_MODULE_$_=OFF" }
 $options += 'FREETYPE', 'FREEIMAGE', 'FFMPEG', 'OPENVR', 'TBB', 'TK', 'OPENGL', 'D3D', 'VTK', 'DRACO', 'RAPIDJSON' | ForEach-Object { "-DUSE_$_=OFF" }
 cmake -G Ninja -S $source -B "$BuildDir\occt-obj" @options
-if ($LASTEXITCODE) { throw 'CMake ist fehlgeschlagen.' }
+if ($LASTEXITCODE) { throw 'CMake failed.' }
 cmake --build "$BuildDir\occt-obj" --target install
-if ($LASTEXITCODE) { throw 'Der Bau von Open CASCADE ist fehlgeschlagen.' }
-Write-Host "Fertig: $BuildDir\occt"
+if ($LASTEXITCODE) { throw 'Building Open CASCADE failed.' }
+Write-Host "Done: $BuildDir\occt"

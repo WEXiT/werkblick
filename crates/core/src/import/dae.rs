@@ -24,9 +24,9 @@ fn ints(n: Xml) -> Vec<usize> {
 
 pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
     let text = String::from_utf8_lossy(bytes);
-    let doc = Document::parse(&text).context("Die COLLADA-Datei enthält fehlerhaftes XML")?;
+    let doc = Document::parse(&text).context("The COLLADA file contains faulty XML")?;
     let root = doc.root_element();
-    ensure!(root.tag_name().name() == "COLLADA", "Die Datei ist keine COLLADA-Datei");
+    ensure!(root.tag_name().name() == "COLLADA", "The file is not a COLLADA file");
     let asset = all(root, "asset").next();
     let meter: f64 = asset
         .and_then(|a| all(a, "unit").next())
@@ -145,10 +145,10 @@ impl<'a, 'i> Dae<'a, 'i> {
                     }
                     "polylist" => {
                         let counts = all(prim, "vcount").next().map(ints).unwrap_or_default();
-                        let list = lists.first().context("COLLADA-Polygonliste ist leer")?;
+                        let list = lists.first().context("The COLLADA polygon list is empty")?;
                         let mut k = 0;
                         for c in counts {
-                            let poly = list.get(k..k + c).context("COLLADA-Polygonliste ist unvollständig")?;
+                            let poly = list.get(k..k + c).context("The COLLADA polygon list is incomplete")?;
                             polygon(&s.positions, poly, &mut s.triangles);
                             k += c;
                         }

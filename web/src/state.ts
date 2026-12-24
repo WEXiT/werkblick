@@ -6,7 +6,8 @@ import { NO_BRAND, type Brand } from './brand';
 import { dressed, dyed, isClear, KEEP, lookNumber, type LightId, type RoomId } from './materials';
 import { back, isNone, moved, NONE, same, swung, then, tidy, turnAbout } from './placed';
 import { FONTS } from './viewer/decals';
-import { loadTags, PALETTE, storeTags, type Mark, type Tag } from './tags';
+import { build, buildOnPart, feature, FILE, FILTER, METHODS, type Feature, type Frame, type MethodId } from './frame';
+import { loadTags, PALETTE, storeTags, translated, type Mark, type Tag } from './tags';
 import { forget, measure, repeat, sum, TOOLS, withVariant, type Measurement, type Tool } from './measure';
 import { paintNotes } from './callouts';
 import { makeVideo, type VideoOptions } from './record';
@@ -17,20 +18,22 @@ import type { Hit, PickFilter } from './viewer/picking';
 import type { Pose } from './viewer/camera';
 import type { Viewer } from './viewer/viewer';
 import type { Wall, WallEvent } from './viewer/walls';
+import { alike, locale, setLanguage, tr, type Language, type Text } from './i18n';
+import { told } from './told';
 
 export interface DocEntry { id: string; scene: Scene }
-export interface Settings { theme: 'system' | 'light' | 'dark'; inch: boolean; decimals: number; radius: boolean; perspective: boolean; mode: DisplayMode; density: number; system: boolean; white: boolean; photoClear: boolean; photoLabels: boolean; video: VideoOptions; saveAs: string; light: LightId; turn: number; grain: number; /** Room around the part, the side it stands on */ room: RoomId; base: number; brand: Brand; /** The user wants the technical view: nothing changes that by itself. */ technical: boolean; speed: number; sheet: Sheet }
+export interface Settings { language: Language; theme: 'system' | 'light' | 'dark'; inch: boolean; decimals: number; radius: boolean; perspective: boolean; mode: DisplayMode; density: number; system: boolean; white: boolean; photoClear: boolean; photoLabels: boolean; video: VideoOptions; saveAs: string; light: LightId; turn: number; grain: number; /** Room around the part, the side it stands on */ room: RoomId; base: number; brand: Brand; /** The user wants the technical view: nothing changes that by itself. */ technical: boolean; speed: number; sheet: Sheet }
 /** Data sheet: what stays the same from part to part */
 export interface Sheet { company: string; logo: string; views: boolean; measures: boolean }
 export interface Section { on: boolean; base: Vec3; tiltA: number; tiltB: number; offset: number; flipped: boolean; walls: boolean; only: boolean; area: number | null }
 /** A single click in the model that places the section or turns the view. */
 export type Aim = 'section-face' | 'section-edge' | 'view-face' | 'view-x' | 'view-y';
-export const AIMS: Record<Aim, { hint: string; filter: PickFilter }> = {
-  'section-face': { hint: 'Fläche wählen, zu der der Schnitt parallel liegt', filter: 'face' },
-  'section-edge': { hint: 'Kante wählen, die der Schnitt senkrecht durchtrennt', filter: 'edge' },
-  'view-face': { hint: 'Fläche wählen, auf die du gerade schauen willst', filter: 'face' },
-  'view-x': { hint: 'Kante wählen, die waagrecht liegen soll', filter: 'edge' },
-  'view-y': { hint: 'Kante wählen, die senkrecht stehen soll', filter: 'edge' },
+export const AIMS: Record<Aim, { hint: Text; filter: PickFilter }> = {
+  'section-face': { hint: ['Choose the face the section is to be parallel to', 'Fläche wählen, zu der der Schnitt parallel liegt'], filter: 'face' },
+  'section-edge': { hint: ['Choose the edge the section is to cut at right angles', 'Kante wählen, die der Schnitt senkrecht durchtrennt'], filter: 'edge' },
+  'view-face': { hint: ['Choose the face you want to look straight at', 'Fläche wählen, auf die du gerade schauen willst'], filter: 'face' },
+  'view-x': { hint: ['Choose the edge that is to be horizontal', 'Kante wählen, die waagrecht liegen soll'], filter: 'edge' },
+  'view-y': { hint: ['Choose the edge that is to be vertical', 'Kante wählen, die senkrecht stehen soll'], filter: 'edge' },
 };
 /** The user's own text at a point of the model. */
 export interface Memo { id: string; pick: Pick; text: string; /** Where it was written from */ side?: Vec3 }
@@ -43,17 +46,24 @@ export interface MenuState { x: number; y: number; measurement?: string; mark?: 
 export interface Toast { id: number; text: string; kind: 'error' | 'info' }
 
 const STORAGE = 'werkblick.settings';
-const defaults: Settings = { theme: 'system', inch: false, decimals: 2, radius: false, perspective: false, mode: 'edges', density: 0, system: false, white: false, photoClear: true, photoLabels: true, video: { format: 'wide', quality: 'normal', seconds: 8 }, saveAs: 'step', light: 'studio', turn: 0, grain: 1, room: 'none', base: 0, brand: NO_BRAND, technical: false, speed: 24, sheet: { company: '', logo: '', views: true, measures: true } };
+const defaults: Settings = { language: 'en', theme: 'system', inch: false, decimals: 2, radius: false, perspective: false, mode: 'edges', density: 0, system: false, white: false, photoClear: true, photoLabels: true, video: { format: 'wide', quality: 'normal', seconds: 8 }, saveAs: 'step', light: 'studio', turn: 0, grain: 1, room: 'none', base: 0, brand: NO_BRAND, technical: false, speed: 24, sheet: { company: '', logo: '', views: true, measures: true } };
 function stored(): Settings {
   try {
     const s: Settings = { ...defaults, ...JSON.parse(localStorage.getItem(STORAGE) ?? '{}') };
-    return { ...s, decimals: Math.min(MAX_DECIMALS, Math.max(0, Math.round(Number(s.decimals) || 0))) };
+    return { ...s, language: s.language === 'de' ? 'de' : 'en', decimals: Math.min(MAX_DECIMALS, Math.max(0, Math.round(Number(s.decimals) || 0))) };
   } catch {
     return defaults;
   }
 }
 
 interface State {
+  /** The start page is shown although files are open. */
+  home: boolean;
+  /** Coordinate system for all coordinates: that of the file, unless the user has defined one */
+  frame: Frame;
+  /** How the next one is defined, and whether its origin is the clicked point itself */
+  frameBy: MethodId;
+  frameExact: boolean;
   docs: DocEntry[];
   jobs: Job[];
   uploading: number;
@@ -120,7 +130,11 @@ interface State {
 }
 type Pick2<T, K extends keyof T> = { [P in K]: T[P] };
 
+const settings = stored();
+setLanguage(settings.language);
+
 export const useStore = create<State>()(() => ({
+  home: false, frame: FILE, frameBy: 'plp', frameExact: false,
   docs: [], jobs: [], uploading: 0,
   selected: new Set<string>(), hidden: new Set<string>(), ghost: new Set<string>(), uncut: new Set<string>(), paint: new Map<string, string>(), faces: new Map(), materials: new Map(), faceMaterials: new Map(), brush: { kind: 'color', color: PALETTE[0], material: 'steel', texture: '', what: 'face', through: false }, areas: new Map(), lasso: [],
   moves: new Map(), shift: null, whole: false, turning: false, outdated: new Set<string>(),
@@ -129,7 +143,7 @@ export const useStore = create<State>()(() => ({
   tool: 'select', filter: 'auto', picks: [], sumItems: [], busy: false,
   measurements: [], active: null,
   section: { on: false, base: [1, 0, 0], tiltA: 0, tiltB: 0, offset: 0, flipped: false, walls: true, only: false, area: null },
-  settings: stored(), properties: null, toasts: [], offline: false, canSave: false, recording: null, menu: null, canUndo: false,
+  settings, properties: null, toasts: [], offline: false, canSave: false, recording: null, menu: null, canUndo: false,
 }));
 
 const { getState: get, setState: set } = useStore;
@@ -151,14 +165,14 @@ export function attachViewer(v: Viewer | null) {
 function sync() {
   const s = get();
   if (!viewer) return;
-  viewer.pickParts = (s.tool === 'select' || s.tool === 'move') && !s.aim;
+  viewer.pickParts = (s.tool === 'select' || s.tool === 'move' || s.tool === 'center' || (s.tool === 'frame' && nextStep(s).want === 'part')) && !s.aim;
   viewer.pickBodies = s.tool === 'paint' && s.brush.what === 'body' && !s.aim;
   if (s.tool === 'paint' && s.brush.kind === 'material' && clearBrush()) [viewer.pickParts, viewer.pickBodies] = [true, false];
   viewer.tracing = !lassoing(s) ? 0 : s.lasso.length ? 2 : 1;
   viewer.filter = s.aim ? AIMS[s.aim].filter : s.filter;
   viewer.wallsMovable = !s.aim;
   viewer.setPerspective(s.settings.perspective);
-  viewer.setSystem(s.settings.system);
+  viewer.setSystem(s.settings.system, s.frame);
   if (!s.shift) viewer.place(s.moves);
   viewer.apply({ hidden: s.hidden, ghost: s.ghost, selected: s.selected, uncut: s.uncut, paint: s.paint, faces: s.faces, areas: s.areas, mode: s.settings.mode,
     materials: s.materials, faceMaterials: s.faceMaterials, light: s.settings.light, turn: s.settings.turn, grain: s.settings.grain, room: s.settings.room, base: s.settings.base });
@@ -167,7 +181,7 @@ function sync() {
 
 // -------------------------------------------------------------------- undo
 
-const WORK = ['measurements', 'marks', 'memos', 'paint', 'faces', 'areas', 'materials', 'faceMaterials', 'decals', 'moves'] as const;
+const WORK = ['measurements', 'marks', 'memos', 'paint', 'faces', 'areas', 'materials', 'faceMaterials', 'decals', 'moves', 'frame'] as const;
 type Work = Pick2<State, (typeof WORK)[number]>;
 const work = (s: State) => Object.fromEntries(WORK.map((k) => [k, s[k]])) as unknown as Work;
 const past: Work[] = [];
@@ -186,9 +200,9 @@ export function undo() {
   if (get().lasso.length) return trace(get().lasso.slice(0, -1));
   const last = past.pop();
   if (!last) return;
-  const moved = last.moves !== get().moves;
+  const moved = last.moves !== get().moves || last.frame !== get().frame;
   restoring = true;
-  set((s) => ({ ...last, ...(moved && { properties: null }), shift: null, outdated: new Set(), active: null, editing: null, picks: [], sumItems: [], canUndo: past.length > 0, decal: last.decals.some((d) => d.id === s.decal) ? s.decal : null }));
+  set((s) => ({ ...last, section: cutAlong(s.section, s.frame, last.frame), ...(moved && { properties: null }), shift: null, outdated: new Set(), active: null, editing: null, picks: [], sumItems: [], canUndo: past.length > 0, decal: last.decals.some((d) => d.id === s.decal) ? s.decal : null }));
   restoring = false;
   changed = 0;
   sync();
@@ -233,9 +247,10 @@ export function toggleTool(tool: Tool) {
 }
 
 /** Whether closing would lose something. */
-export const unsaved = () => { const s = get(); return s.docs.length > 0 && WORK.some((k) => { const w = s[k] as { size?: number; length?: number }; return (w.size ?? w.length ?? 0) > 0; }); };
+export const unsaved = () => { const s = get(); return s.docs.length > 0 && (s.frame !== FILE || WORK.some((k) => { const w = s[k] as { size?: number; length?: number }; return (w.size ?? w.length ?? 0) > 0; })); };
 
 export async function openFiles(files: File[]) {
+  if (files.length) set({ home: false });
   const project = files.find((f) => /\.wkk$/i.test(f.name));
   if (project && api.source) {
     try {
@@ -249,8 +264,8 @@ export async function openFiles(files: File[]) {
   set((s) => ({ uploading: s.uploading + 1 }));
   try {
     const { jobs, skipped } = await api.import(files);
-    if (skipped.length) toast(`Nicht unterstützt: ${skipped.join(', ')}`, 'error');
-    else if (!jobs.length) toast('Es wurde keine CAD-Datei gefunden.', 'error');
+    if (skipped.length) toast(tr(`Not supported: ${skipped.join(', ')}`, `Nicht unterstützt: ${skipped.join(', ')}`), 'error');
+    else if (!jobs.length) toast(tr('No CAD file was found.', 'Es wurde keine CAD-Datei gefunden.'), 'error');
     jobs.forEach((j) => void follow(j));
   } catch (e) {
     fail(e);
@@ -270,7 +285,7 @@ export async function recordVideo() {
     const kept = new Map<string, number>();
     const { blob, name } = await makeVideo(viewer, get().settings.video, get().settings.brand, (ctx, scale) => paintNotes(ctx, scale, viewer!, get(), kept), (recording) => set({ recording }), abort.signal);
     await save(blob, name);
-    toast(`Video gespeichert (${(blob.size / 1e6).toLocaleString('de-DE', { maximumFractionDigits: 1 })} MB).`);
+    toast(tr(`Video saved (${(blob.size / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB).`, `Video gespeichert (${(blob.size / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB).`));
   } catch (e) {
     if (!abort.signal.aborted) fail(e);
   } finally {
@@ -315,7 +330,7 @@ export async function saveAs(doc: string, format: string) {
   if (!entry || !viewer || !api.export) return;
   const file = `${entry.scene.name.replace(/\.[^.]*$/, '')}.${format}`, prefix = `${doc}:`;
   const exact = ['step', 'igs', 'brep'].includes(format);
-  if (exact && [...get().areas.keys()].some((k) => k.startsWith(prefix))) toast('Dieses Format kennt nur Farben ganzer Flächen: Mit dem Lasso eingefärbte Bereiche fehlen in der Datei. In 3MF, OBJ, GLB und .wkk bleiben sie erhalten.');
+  if (exact && [...get().areas.keys()].some((k) => k.startsWith(prefix))) toast(tr('This format only knows colours of whole faces: areas coloured with the lasso are missing in the file. 3MF, OBJ, GLB and .wkk keep them.', 'Dieses Format kennt nur Farben ganzer Flächen: Mit dem Lasso eingefärbte Bereiche fehlen in der Datei. In 3MF, OBJ, GLB und .wkk bleiben sie erhalten.'));
   const own = <T, U>(m: ReadonlyMap<string, T>, f: (v: T) => U) => Object.fromEntries([...m].filter(([k]) => k.startsWith(prefix)).map(([k, v]) => [k.slice(prefix.length), f(v)]));
   const job: Job = { id: `save${++saves}`, name: file, stage: 'write', progress: 0, document: null, error: null };
   const running = () => get().jobs.some((j) => j.id === job.id);
@@ -328,7 +343,7 @@ export async function saveAs(doc: string, format: string) {
     });
     if (!running()) return;
     await save(new Blob([bytes as Uint8Array<ArrayBuffer>], { type: 'application/octet-stream' }), file);
-    toast(`„${file}“ gespeichert (${(bytes.length / 1e6).toLocaleString('de-DE', { maximumSignificantDigits: 2 })} MB).`);
+    toast(tr(`“${file}” saved (${(bytes.length / 1e6).toLocaleString(locale(), { maximumSignificantDigits: 2 })} MB).`, `„${file}“ gespeichert (${(bytes.length / 1e6).toLocaleString(locale(), { maximumSignificantDigits: 2 })} MB).`));
   } catch (e) {
     if (running()) fail(e);
   } finally {
@@ -344,7 +359,7 @@ export function cancelJob(id: string) {
 
 async function load(id: string) {
   if (get().docs.some((d) => d.id === id)) {
-    toast('Diese Datei ist bereits geöffnet.');
+    toast(tr('This file is already open.', 'Diese Datei ist bereits geöffnet.'));
     return;
   }
   const [scene, mesh] = await Promise.all([api.scene(id), api.mesh(id)]);
@@ -352,7 +367,7 @@ async function load(id: string) {
   const first = !get().docs.length;
   viewer.add(new Model(id, scene, mesh));
   set((s) => ({ docs: [...s.docs, { id, scene }] }));
-  scene.warnings.forEach((w) => toast(`${scene.name}: ${w}`));
+  scene.warnings.forEach((w) => toast(`${scene.name}: ${told(w)}`));
   if (first) setTool('select');
   sync();
   viewer.fit(undefined, first ? undefined : viewer.rig.rotation);
@@ -372,7 +387,7 @@ export function closeDoc(id: string) {
     picks: [], sumItems: [], measurements: s.measurements.filter((m) => m.picks.every((p) => p.doc !== id)), properties: null,
   }));
   if (!get().docs.length) {
-    set({ views: [], staging: false, decals: [] });
+    set({ views: [], staging: false, decals: [], frame: FILE, home: false });
     setSection({ on: false });
   }
   past.length = 0;
@@ -525,7 +540,7 @@ export async function closeLasso() {
   set({ busy: true });
   try {
     const found = await viewer.region(lasso, through), s = get(), areas = new Map(s.areas), fresh = () => `a${Date.now().toString(36)}${Math.random().toString(36).slice(2, 6)}`;
-    if (!found.size) return toast('In diesem Bereich liegt kein Bauteil.');
+    if (!found.size) return toast(tr('There is no part in this area.', 'In diesem Bereich liegt kein Bauteil.'));
     for (const [leaf, p] of found) {
       const key = keyOf(leaf), next = subtract(areas.get(key) ?? [], p);
       const add = (color: string, keep: (i: number) => boolean) => {
@@ -594,7 +609,7 @@ function moveTo(next: Iterable<readonly [string, Move]>) {
   }
   const along = <T extends Pick | null>(p: T): T => { const d = p && by.get(keyOf(p)); return d ? { ...p, ...attached(p, d) } : p; };
   const carried = <T extends Attached>(list: T[]) => (list.some((x) => x.pick && by.has(keyOf(x.pick))) ? list.map((x) => { const d = x.pick && by.get(keyOf(x.pick)); return d ? carry(x, d) : x; }) : list);
-  const touched = measurements.filter((m) => outdated.has(m.id) || m.picks.some((p) => by.has(keyOf(p)))).map((m) => m.id), again = new Set(touched);
+  const touched = measurements.filter((m) => outdated.has(m.id) || [...m.picks, ...(m.nodes ?? [])].some((p) => by.has(keyOf(p)))).map((m) => m.id), again = new Set(touched);
   set({ shift: null, moves, marks: carried(marks), memos: carried(memos), decals: carried(decals), properties: null,
     ...(touched.length && { outdated: again, measurements: measurements.map((m) => (again.has(m.id) ? { ...m, picks: m.picks.map(along) } : m)) }) });
   sync();
@@ -603,21 +618,21 @@ function moveTo(next: Iterable<readonly [string, Move]>) {
 }
 
 /** Takes measurements again at the present places. They keep their names. */
-async function remeasure(ids: string[]) {
-  if (!ids.length) return;
-  const { moves, measurements } = get(), found = new Map<string, Measurement | null>();
+export async function remeasure(ids: string[]) {
+  if (!ids.length) return set({ outdated: new Set() });
+  const { moves, measurements, frame } = get(), found = new Map<string, Measurement | null>();
   set({ outdated: new Set(ids) });
-  await Promise.all(measurements.filter((m) => ids.includes(m.id)).map(async (m) => found.set(m.id, await repeat(m).catch(() => null))));
-  if (get().moves !== moves) return; // the next move or undo takes care of them
+  await Promise.all(measurements.filter((m) => ids.includes(m.id)).map(async (m) => found.set(m.id, await repeat(m, frame).catch(() => null))));
+  if (get().moves !== moves || get().frame !== frame) return; // the next move or undo takes care of them
   // Belongs to the move: nothing to undo on its own
   restoring = true;
   set((s) => ({ outdated: new Set(), measurements: s.measurements.flatMap((m) => {
     const n = found.get(m.id);
-    return n === undefined ? [m] : n ? [{ ...n, id: m.id, title: m.title, hidden: m.hidden }] : [];
+    return n === undefined ? [m] : n ? [{ ...n, id: m.id, title: alike(n.title, m.title) ? n.title : m.title, hidden: m.hidden }] : [];
   }) }));
   restoring = false;
   const lost = [...found.values()].filter((m) => !m).length;
-  if (lost) toast(lost === 1 ? 'Ein Maß gibt es an der neuen Stelle nicht mehr, es wurde entfernt.' : `${lost} Maße gibt es an der neuen Stelle nicht mehr, sie wurden entfernt.`);
+  if (lost) toast(lost === 1 ? tr('One measurement no longer exists at the new place, it was removed.', 'Ein Maß gibt es an der neuen Stelle nicht mehr, es wurde entfernt.') : tr(`${lost} measurements no longer exist at the new place, they were removed.`, `${lost} Maße gibt es an der neuen Stelle nicht mehr, sie wurden entfernt.`));
 }
 
 export const moveBy = (keys: Iterable<string>, by: Move) => { const { moves } = get(); moveTo([...keys].map((k) => [k, then(moves.get(k) ?? NONE, by)] as const)); };
@@ -662,7 +677,7 @@ export function live(s: State): State {
   const { shift, selected, outdated } = s;
   if (!shift && !outdated.size) return s;
   const along = <T extends Attached & { pick: Pick }>(list: T[]) => (shift ? list.map((x) => (selected.has(keyOf(x.pick)) ? carry(x, shift) : x)) : list);
-  return { ...s, marks: along(s.marks), memos: along(s.memos), measurements: s.measurements.filter((m) => !outdated.has(m.id) && !(shift && m.picks.some((p) => selected.has(keyOf(p))))) };
+  return { ...s, marks: along(s.marks), memos: along(s.memos), measurements: s.measurements.filter((m) => !outdated.has(m.id) && !(shift && [...m.picks, ...(m.nodes ?? [])].some((p) => selected.has(keyOf(p))))) };
 }
 
 // --------------------------------------------------------------- materials
@@ -752,7 +767,7 @@ export async function readImage(file: File, limit = 1600): Promise<string> {
   const url = URL.createObjectURL(file);
   try {
     const i = new Image();
-    await new Promise((done, failed) => { i.onload = done; i.onerror = () => failed(new Error('Dieses Bild kann der Browser nicht lesen. Geeignet sind PNG, JPG, SVG und WebP.')); i.src = url; });
+    await new Promise((done, failed) => { i.onload = done; i.onerror = () => failed(new Error(tr('The browser cannot read this picture. PNG, JPG, SVG and WebP are suitable.', 'Dieses Bild kann der Browser nicht lesen. Geeignet sind PNG, JPG, SVG und WebP.'))); i.src = url; });
     const [w, h] = [i.naturalWidth || 1000, i.naturalHeight || 1000], k = /svg/.test(file.type) ? limit / Math.max(w, h) : Math.min(1, limit / Math.max(w, h));
     const c = document.createElement('canvas');
     c.width = Math.max(1, Math.round(w * k));
@@ -782,7 +797,7 @@ export function resetStage() {
   set((s) => ({ materials: new Map(), faceMaterials: new Map(), decals: [], decal: null, brush: { ...s.brush, texture: '' } }));
   setSettings({ room, base: 0, light, turn, grain, white, perspective, brand: NO_BRAND, mode: 'edges', technical: false });
   refreshSection();
-  toast('Präsentation ausgeschaltet. Rückgängig holt Materialien, Logos und Texte zurück.');
+  toast(tr('Presentation switched off. Undo brings back materials, logos and texts.', 'Präsentation ausgeschaltet. Rückgängig holt Materialien, Logos und Texte zurück.'));
 }
 
 export function setStaging(staging: boolean) {
@@ -878,10 +893,10 @@ export function saveView() {
   if (!viewer) return;
   const { views, hidden, ghost, uncut, section, settings } = get();
   let n = views.length + 1;
-  while (views.some((v) => v.name === `Ansicht ${n}`)) n++;
-  const v: SavedView = { id: `v${Date.now().toString(36)}${n}`, name: `Ansicht ${n}`, pose: viewer.pose(), hidden, ghost, uncut, section, mode: settings.mode };
+  while (views.some((v) => v.name === tr(`View ${n}`, `Ansicht ${n}`))) n++;
+  const v: SavedView = { id: `v${Date.now().toString(36)}${n}`, name: tr(`View ${n}`, `Ansicht ${n}`), pose: viewer.pose(), hidden, ghost, uncut, section, mode: settings.mode };
   set({ views: [...views, v] });
-  toast(`„${v.name}“ gespeichert.`);
+  toast(tr(`“${v.name}” saved.`, `„${v.name}“ gespeichert.`));
 }
 export function showView(id: string) {
   const v = get().views.find((x) => x.id === id);
@@ -895,15 +910,15 @@ export const renameView = (id: string, name: string) => set((s) => ({ views: s.v
 export const removeView = (id: string) => set((s) => ({ views: s.views.filter((v) => v.id !== id) }));
 
 export async function loadProperties() {
-  const { selected, moves } = get();
+  const { selected, moves, frame } = get();
   const key = [...selected].sort().join();
   if (!key || get().properties?.key === key) return;
   set({ properties: { key, data: null, error: null } });
   const done = (p: Partial<NonNullable<State['properties']>>) => {
-    if (get().properties?.key === key && get().moves === moves) set({ properties: { key, data: null, error: null, ...p } });
+    if (get().properties?.key === key && get().moves === moves && get().frame === frame) set({ properties: { key, data: null, error: null, ...p } });
   };
   try {
-    done({ data: await api.properties([...selected].map(parse)) });
+    done({ data: await api.properties([...selected].map(parse), frame === FILE ? undefined : frame) });
   } catch (e) {
     done({ error: (e as Error).message });
   }
@@ -912,8 +927,8 @@ export async function loadProperties() {
 // --------------------------------------------------------------- measuring
 
 export function setTool(tool: Tool) {
-  const filters = tool === 'select' ? (['auto'] as const) : TOOLS[tool].filters;
-  set((s) => ({ tool, picks: [], sumItems: [], lasso: [], filter: filters[0], aim: null, ...(tool === 'decal' ? { staging: true } : { decal: null, decals: s.decals.every((d) => d.pick) ? s.decals : s.decals.filter((d) => d.pick) }) }));
+  const first = tool === 'select' ? 'auto' : tool === 'frame' ? FILTER[method().steps[0].want] : TOOLS[tool].filters[0];
+  set((s) => ({ tool, home: false, picks: [], sumItems: [], lasso: [], filter: first, aim: null, ...(tool === 'decal' ? { staging: true } : { decal: null, decals: s.decals.every((d) => d.pick) ? s.decals : s.decals.filter((d) => d.pick) }) }));
   sync();
 }
 
@@ -928,7 +943,7 @@ export function showPart() {
   setTool('select');
   const all = viewer?.leaves() ?? [];
   if (all.length === 1) select([keyOf(all[0])]);
-  else if (!get().selected.size) toast('Klicke jetzt auf das Bauteil.');
+  else if (!get().selected.size) toast(tr('Now click the part.', 'Klicke jetzt auf das Bauteil.'));
 }
 
 export function setFilter(filter: PickFilter) {
@@ -956,12 +971,13 @@ export async function click(hit: Hit | null, event: { ctrlKey: boolean; shiftKey
   if (s.tool === 'tag') return mark(hit.pick);
   if (s.tool === 'note') return addMemo(hit.pick);
   if (s.tool === 'sum') return addToSum(hit.pick);
+  if (s.tool === 'frame') return takeForFrame(hit);
   const tool = s.tool, picks = [...s.picks, hit.pick];
   set({ picks });
   if (picks.length < TOOLS[tool].picks) return;
   set({ busy: true });
   try {
-    const m = await measure(tool, picks);
+    const m = await measure(tool, picks, s.frame, tool === 'center' ? group(hit.leaf).map(parse) : undefined);
     if (get().tool === tool) set((x) => ({ measurements: [...x.measurements, m], active: m.id }));
   } catch (e) {
     fail(e);
@@ -997,7 +1013,7 @@ export function commitSum() {
 
 export const setVariant = (id: string, v: number) =>
   set((s) => ({ measurements: s.measurements.map((m) => (m.id === id ? withVariant(m, v) : m)), active: id }));
-export const patchMeasurement = (id: string, patch: Partial<{ title: string; hidden: boolean }>) =>
+export const patchMeasurement = (id: string, patch: Partial<{ title: Text; hidden: boolean }>) =>
   set((s) => ({ measurements: s.measurements.map((m) => (m.id === id ? { ...m, ...patch } : m)), ...(patch.hidden && s.active === id ? { active: null } : {}) }));
 export const activate = (id: string | null) => set({ active: id });
 export const removeMeasurement = (id: string) => set((s) => ({ measurements: s.measurements.filter((m) => m.id !== id), active: s.active === id ? null : s.active }));
@@ -1008,9 +1024,10 @@ export const clearMeasurements = () => set({ measurements: [], active: null });
 export function escape() {
   const s = get();
   if (s.showing) return endShow();
-  if (s.aim) setAim(null);
+  if (s.home) set({ home: false });
+  else if (s.aim) setAim(null);
   else if (s.lasso.length) trace([]);
-  else if (s.picks.length) set({ picks: [], sumItems: [] });
+  else if (s.picks.length) s.tool === 'frame' ? stepBack() : set({ picks: [], sumItems: [] });
   else if (s.tool !== 'select') setTool('select');
   else {
     select([]);
@@ -1021,9 +1038,9 @@ export function escape() {
 // ----------------------------------------------------------------- section
 
 export function sectionNormal(s: Section): Vec3 {
-  const [x, y, z] = s.base;
+  const [x, y, z] = s.base, [, second, third] = get().frame.axes;
   // Two axes perpendicular to the base normal, rotated one after another
-  const up: Vec3 = Math.abs(z) > 0.9 ? [0, 1, 0] : [0, 0, 1];
+  const up = Math.abs(x * third[0] + y * third[1] + z * third[2]) > 0.9 ? second : third;
   const c = (a: Vec3, b: Vec3): Vec3 => [a[1] * b[2] - a[2] * b[1], a[2] * b[0] - a[0] * b[2], a[0] * b[1] - a[1] * b[0]];
   const n = (a: Vec3): Vec3 => { const l = Math.hypot(...a); return [a[0] / l, a[1] / l, a[2] / l]; };
   const u = n(c(up, [x, y, z])), v = n(c([x, y, z], u));
@@ -1082,7 +1099,7 @@ async function take(aim: Aim, p: Pick) {
     const [a, b, c] = e.direction, [x, y, z] = p.point.map((v, i) => v - e.point[i]);
     dir = [b * z - c * y, c * x - a * z, a * y - b * x];
   }
-  if (!dir) return toast(aim === 'section-edge' ? 'Wähle eine gerade Kante oder einen Kreisbogen.' : 'Wähle eine gerade Kante.');
+  if (!dir) return toast(aim === 'section-edge' ? tr('Choose a straight edge or an arc.', 'Wähle eine gerade Kante oder einen Kreisbogen.') : tr('Choose a straight edge.', 'Wähle eine gerade Kante.'));
   if (aim === 'section-edge') {
     const l = Math.hypot(...dir), base = dir.map((v) => v / l) as Vec3;
     setSection({ on: true, base, tiltA: 0, tiltB: 0, flipped: false, offset: p.point.reduce((a, v, i) => a + v * base[i], 0) });
@@ -1090,14 +1107,13 @@ async function take(aim: Aim, p: Pick) {
   setAim(null);
 }
 
-const WALLS: { key: string; base: Vec3; color: string }[] = [
-  { key: 'X', base: [1, 0, 0], color: '#d8453b' }, { key: 'Y', base: [0, 1, 0], color: '#3d9a45' }, { key: 'Z', base: [0, 0, 1], color: '#3b74d8' },
-];
+const COLORS = ['#d8453b', '#3d9a45', '#3b74d8'];
+const planes = () => get().frame.axes.map((base, i) => ({ key: 'XYZ'[i], base, color: COLORS[i] }));
 
 /** The cutting plane and the other coordinate planes, waiting beside the model. */
 function sectionWalls(s: Section): Wall[] {
-  const active = s.tiltA || s.tiltB ? undefined : WALLS.find((w) => w.base.every((v, i) => v === s.base[i]));
-  const rest = WALLS.filter((w) => w !== active).map((w): Wall =>
+  const all = planes(), active = s.tiltA || s.tiltB ? undefined : all.find((w) => w.base.every((v, i) => v === s.base[i]));
+  const rest = all.filter((w) => w !== active).map((w): Wall =>
     ({ key: w.key, label: w.key, normal: w.base, color: w.color, active: false, offset: sectionRange({ ...s, base: w.base, tiltA: 0, tiltB: 0, flipped: false })[1] }));
   return [...rest, { key: active?.key ?? 'cut', label: active?.key ?? '', normal: sectionNormal(s), offset: s.offset, color: active?.color ?? '#e08a1e', active: true }];
 }
@@ -1105,7 +1121,7 @@ function sectionWalls(s: Section): Wall[] {
 export function wallEvent({ wall, kind, offset }: WallEvent) {
   const s = get().section;
   if (kind === 'flip') return setSection({ flipped: !s.flipped });
-  const plane = WALLS.find((w) => w.key === wall.key);
+  const plane = planes().find((w) => w.key === wall.key);
   // An idle wall becomes the cutting one as soon as it is touched.
   const turn = !wall.active && plane ? { base: plane.base, tiltA: 0, tiltB: 0, flipped: false } : {};
   if (kind === 'select') {
@@ -1127,6 +1143,76 @@ export function alignSection(p: Pick) {
   const n = sectionNormal(probe), [lo, hi] = sectionRange(probe);
   const at = p.point.reduce((a, v, i) => a + v * n[i], 0);
   setSection({ on: true, base, tiltA: 0, tiltB: 0, flipped: false, offset: at - (hi - lo) * 0.001 });
+}
+
+/** A section along an axis stays with that axis when the coordinate system changes. */
+function cutAlong(section: Section, from: Frame, to: Frame): Section {
+  const i = from === to ? -1 : from.axes.findIndex((a) => a.every((v, k) => v === section.base[k]));
+  if (i < 0 || to.axes[i].every((v, k) => v === section.base[k])) return section;
+  const next = { ...section, base: to.axes[i] }, [lo, hi] = section.on ? sectionRange(next) : [0, 0];
+  return { ...next, offset: (lo + hi) / 2 };
+}
+
+// ------------------------------------------------------- coordinate system
+
+const method = () => METHODS.find((m) => m.id === get().frameBy)!;
+/** What the next click is for */
+export const nextStep = (s: State) => { const { steps } = METHODS.find((m) => m.id === s.frameBy)!; return steps[Math.min(s.picks.length, steps.length - 1)]; };
+let features: Feature[] = [];
+
+export function setMethod(frameBy: MethodId) {
+  set({ frameBy });
+  setTool('frame');
+}
+function stepTo(picks: Pick[]) {
+  set({ picks });
+  set((s) => ({ filter: FILTER[nextStep(s).want] }));
+  sync();
+}
+export const stepBack = () => stepTo(get().picks.slice(0, -1));
+
+async function takeForFrame(hit: Hit) {
+  const { picks, frameBy, frameExact, frame } = get(), { steps } = method(), { want } = nextStep(get());
+  set({ busy: true });
+  try {
+    if (want === 'part') {
+      const p = await api.properties(group(hit.leaf).map(parse), frame === FILE ? undefined : frame);
+      if (get().tool === 'frame') setFrame(buildOnPart(frameBy, p, frame));
+      return;
+    }
+    const f = feature(want, await api.entity(hit.pick), hit.pick);
+    if (get().tool !== 'frame' || get().frameBy !== frameBy) return;
+    features = [...features.slice(0, picks.length), f];
+    if (features.length < steps.length) return stepTo([...picks, hit.pick]);
+    const next = build(frameBy, features, frame, frameExact);
+    stepTo([]);
+    setFrame(next);
+    toast(tr('New coordinate system set. All coordinates now refer to it.', 'Neues Koordinatensystem gesetzt. Alle Koordinaten beziehen sich jetzt darauf.'));
+  } catch (e) {
+    fail(e);
+  } finally {
+    set({ busy: false });
+  }
+}
+
+/** All coordinates, sizes, views and sections follow. */
+export function setFrame(frame: Frame) {
+  const old = get().frame;
+  if (frame === old) return;
+  set((s) => ({ frame, properties: null, section: cutAlong(s.section, old, frame) }));
+  if (frame !== FILE && !get().settings.system) setSettings({ system: true });
+  sync();
+  refreshSection();
+  void remeasure(get().measurements.map((m) => m.id));
+}
+
+// -------------------------------------------------------------- start page
+
+/** The logo leads there. Nothing is closed: it lies in front of the open files. */
+export const goHome = () => { if (get().docs.length) { setTool('select'); set({ home: true, menu: null }); } };
+export function closeAll() {
+  if (unsaved() && !confirm(tr('Close all files? Measurements and colours that have not been saved will be lost.', 'Alle Dateien schließen? Nicht gespeicherte Maße und Farben gehen verloren.'))) return;
+  for (const d of get().docs) closeDoc(d.id);
 }
 
 let running = false;
@@ -1171,6 +1257,12 @@ export async function refreshSection() {
 
 export function setSettings(patch: Partial<Settings>) {
   const settings = { ...get().settings, ...patch };
+  if (patch.language) {
+    // Before anything is drawn again
+    setLanguage(patch.language);
+    set((s) => ({ tags: translated(s.tags, patch.language!), views: s.views.map((v) => ({ ...v, name: v.name.replace(/^(View|Ansicht) (\d+)$/, tr('View $2', 'Ansicht $2')) })) }));
+    storeTags(get().tags, get().tag);
+  }
   set({ settings });
   try {
     localStorage.setItem(STORAGE, JSON.stringify({ ...settings, room: 'none', ...(get().showing && before && { mode: before }) }));

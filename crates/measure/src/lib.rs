@@ -137,6 +137,24 @@ fn vertices(targets: &[Target]) -> Vec<DVec3> {
         .collect()
 }
 
+/// Coordinate system the user has defined: origin and perpendicular unit axes
+#[derive(Deserialize)]
+pub struct Frame {
+    origin: DVec3,
+    axes: [DVec3; 3],
+}
+impl Frame {
+    fn inverse(&self) -> DAffine3 {
+        let [x, y, z] = self.axes;
+        DAffine3::from_cols(x, y, z, self.origin).inverse()
+    }
+}
+#[derive(Deserialize)]
+pub struct Selection {
+    pub nodes: Vec<NodeRef>,
+    pub frame: Option<Frame>,
+}
+
 impl Measurer {
     fn target(&self, doc: &str, node: u32) -> Result<Target> {
         let l = self.store.load(doc)?;
@@ -176,7 +194,7 @@ impl Measurer {
                 };
                 match self.kernel.call(&Request::Entity { shape, kind, index: p.index }, QUICK)? {
                     Reply::Entity(e) => e,
-                    _ => bail!("Unerwartete Antwort des CAD-Kernels"),
+                    _ => bail!("Unexpected answer from the CAD kernel"),
                 }
             }
             None => {
@@ -190,7 +208,7 @@ impl Measurer {
                         ..Entity::at_point(part.origin + DVec3::new(v[0] as f64, v[1] as f64, v[2] as f64), false)
                     }),
                 }
-                .context("Geometrieelement existiert nicht")?
+                .context("The geometry element does not exist")?
             }
         };
         Ok(local.transformed(&t.world))
@@ -246,7 +264,7 @@ impl Measurer {
             Kind::Vertex => vec![[self.entity(p)?.point; 3]],
             Kind::Edge => part.edge_polyline(i).windows(2).map(|s| [w(s[0]), w(s[1]), w(s[1])]).collect(),
             Kind::Face => {
-                ensure!(i < part.face_count(), "Geometrieelement existiert nicht");
+                ensure!(i < part.face_count(), "The geometry element does not exist");
                 (part.face_start[i]..part.face_start[i + 1]).map(|k| part.triangle(k as usize).map(w)).collect()
             }
         })
@@ -254,7 +272,7 @@ impl Measurer {
 
     /// Three points: enclosed angle at the second one and circumscribed circle.
     pub fn three_points(&self, p: &[Pick]) -> Result<Value> {
-        ensure!(p.len() == 3, "Es werden genau drei Punkte benötigt");
+        ensure!(p.len() == 3, "Exactly three points are needed");
         let e: Vec<Entity> = p.iter().map(|p| self.entity(p)).collect::<Result<_>>()?;
         let q: Vec<DVec3> = e.iter().map(|e| e.point).collect();
         let circle = entity::circle_through(q[0], q[1], q[2])
@@ -269,7 +287,7 @@ impl Measurer {
 
     /// Wall thickness below and free space above a surface point.
     pub fn wall(&self, p: &Pick, visible: &[NodeRef]) -> Result<Wall> {
-        ensure!(p.kind == Kind::Face, "Bitte eine Stelle auf einer Fläche wählen");
+        ensure!(p.kind == Kind::Face, "Please choose a spot on a face");
         let t = self.target(&p.doc, p.node)?;
         let e = self.entity(p)?;
         let picked = p.normal.unwrap_or(DVec3::ZERO);
@@ -288,7 +306,7 @@ impl Measurer {
             }
             _ => (picked.normalize_or_zero(), p.point),
         };
-        ensure!(n != DVec3::ZERO, "An dieser Stelle gibt es keine eindeutige Flächennormale");
+        ensure!(n != DVec3::ZERO, "There is no unique surface normal at this spot");
         let mut exact = true;
         let thick = {
             let inv = t.world.inverse();
@@ -333,8 +351,9 @@ impl Measurer {
     }
 
     /// Volume, surface, centre of mass, axis-aligned and minimal box.
-    pub fn properties(&self, nodes: &[NodeRef]) -> Result<Value> {
-        ensure!(!nodes.is_empty(), "Kein Bauteil ausgewählt");
+    /// With a coordinate system of the user's own, the box follows its axes and is counted from its origin.
+    pub fn properties(&self, nodes: &[NodeRef], frame: Option<&Frame>) -> Result<Value> {
+        ensure!(!nodes.is_empty(), "No part selected");
         let targets: Vec<Target> = nodes.iter().map(|n| self.target(&n.doc, n.node)).collect::<Result<_>>()?;
         let props = self.mass(&targets)?;
         let (mut volume, mut area, mut moment, mut surface_moment) = (0.0, 0.0, DVec3::ZERO, DVec3::ZERO);
@@ -352,7 +371,7 @@ impl Measurer {
         let centroid = if volume > 0.0 { moment / volume } else { surface_moment / area.max(1e-300) };
 
         let points = vertices(&targets);
-        let (bounds, exact_box) = self.bounds(&targets, &points);
+        let (bounds, exact_box) = self.bounds(&targets, &points, frame.map_or(DAffine3::IDENTITY, Frame::inverse));
         let minimal = obb::minimal_box(&points);
         Ok(json!({
             "parts": targets.len(),
@@ -366,12 +385,12 @@ impl Measurer {
         }))
     }
 
-    /// Axis-aligned box and whether it comes from exact geometry.
-    fn bounds(&self, targets: &[Target], points: &[DVec3]) -> (Aabb, bool) {
+    /// Box along the axes of `view`, and whether it comes from exact geometry.
+    fn bounds(&self, targets: &[Target], points: &[DVec3], view: DAffine3) -> (Aabb, bool) {
         let exact = || {
             let mut b = Aabb::EMPTY;
             for t in targets {
-                match self.kernel.call(&Request::Bounds { shape: t.doc.shape(t.part)?, world: rows(&t.world) }, QUICK) {
+                match self.kernel.call(&Request::Bounds { shape: t.doc.shape(t.part)?, world: rows(&(view * t.world)) }, QUICK) {
                     Ok(Reply::Bounds(lo, hi)) => {
                         b.add(lo.into());
                         b.add(hi.into());
@@ -385,7 +404,7 @@ impl Measurer {
             return (b, true);
         }
         let mut b = Aabb::EMPTY;
-        points.iter().for_each(|p| b.add(*p));
+        points.iter().for_each(|p| b.add(view.transform_point3(*p)));
         (b, false)
     }
 
@@ -401,7 +420,7 @@ impl Measurer {
             let shapes = chunk.iter().filter_map(|(_, t)| t.doc.shape(t.part)).collect();
             match self.kernel.call(&Request::Mass { shapes }, LONG)? {
                 Reply::Mass(m) => out.extend(chunk.iter().map(|c| c.0).zip(m)),
-                _ => bail!("Unerwartete Antwort des CAD-Kernels"),
+                _ => bail!("Unexpected answer from the CAD kernel"),
             }
         }
         Ok(targets.iter().map(|t| out[&(t.doc.doc.id.as_str(), t.part)].clone()).collect())
@@ -409,7 +428,7 @@ impl Measurer {
 
     /// Filled section caps and contours for all given parts.
     pub fn section(&self, plane: Plane, nodes: &[NodeRef]) -> Result<Vec<u8>> {
-        ensure!(plane.normal.length() > 1e-9 && plane.offset.is_finite(), "Ungültige Schnittebene");
+        ensure!(plane.normal.length() > 1e-9 && plane.offset.is_finite(), "Invalid section plane");
         let targets: Vec<Target> = nodes.iter().map(|n| self.target(&n.doc, n.node)).collect::<Result<_>>()?;
         let (u, v, n) = plane.frame();
         let o = n * (plane.offset / plane.normal.length());

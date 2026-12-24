@@ -9,8 +9,10 @@ import * as s from './state';
 import type { Tag } from './tags';
 import type { Pose } from './viewer/camera';
 import { unzip, zip } from './zip';
+import { locale, tr } from './i18n';
+import { FILE } from './frame';
 
-const VERSION = 2; // since 2, parts can be turned
+const VERSION = 3; // since 2, parts can be turned; since 3, there are coordinate systems of the user's own
 function base64(a: Uint32Array | Float32Array): string {
   const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength), out: string[] = [];
   for (let i = 0; i < b.length; i += 24_576) out.push(btoa(String.fromCharCode(...b.subarray(i, i + 24_576))));
@@ -24,7 +26,7 @@ const flat = (p: Pose) => ({ target: p.target.toArray(), rotation: p.rotation.to
 const pose = (p: { target: number[]; rotation: number[]; height: number }): Pose =>
   ({ target: new THREE.Vector3().fromArray(p.target), rotation: new THREE.Quaternion().fromArray(p.rotation), height: p.height });
 
-const STATE = ['hidden', 'ghost', 'uncut', 'paint', 'faces', 'areas', 'materials', 'faceMaterials', 'decals', 'marks', 'memos', 'measurements', 'section', 'moves'] as const;
+const STATE = ['hidden', 'ghost', 'uncut', 'paint', 'faces', 'areas', 'materials', 'faceMaterials', 'decals', 'marks', 'memos', 'measurements', 'section', 'moves', 'frame'] as const;
 const SETTINGS = ['inch', 'decimals', 'radius', 'perspective', 'mode', 'density', 'system', 'white', 'light', 'turn', 'grain', 'room', 'base', 'technical', 'brand'] as const;
 const pick = <T extends object, K extends keyof T>(o: T, keys: readonly K[]) => Object.fromEntries(keys.map((k) => [k, o[k]])) as Pick<T, K>;
 
@@ -39,14 +41,14 @@ export async function saveProject() {
     return { id: d.id, name, path: `modell/${i + 1}-${name.replace(/[\\/:*?"<>|]/g, '_')}`, shape: shape(d.id), data: new Uint8Array(await blob.arrayBuffer()) };
   }));
   const json = JSON.stringify({
-    format: 'Werkblick', version: [...x.moves.values()].some((m) => m.length > 3) ? VERSION : 1, saved: new Date().toISOString(), files: files.map(({ data: _, ...f }) => f),
+    format: 'Werkblick', version: x.frame !== FILE || x.measurements.some((m) => m.tool === 'center') ? VERSION : [...x.moves.values()].some((m) => m.length > 3) ? 2 : 1, saved: new Date().toISOString(), files: files.map(({ data: _, ...f }) => f),
     state: { ...pick(x, STATE), decals: x.decals.filter((d) => d.pick) }, tags: x.tags.filter((t) => x.marks.some((m) => m.tag === t.id)),
     views: x.views.map((v) => ({ ...v, pose: flat(v.pose) })), pose: flat(viewer.pose()), offsets: [...offsets], settings: pick(x.settings, SETTINGS), dyes: true,
   }, pack);
   const blob = await zip([{ name: 'werkblick.json', data: new TextEncoder().encode(json) }, ...files.map((f) => ({ name: f.path, data: f.data }))]);
   const name = `${x.docs[0].scene.name.replace(/\.[^.]*$/, '')}.wkk`;
   await host.save(blob, name);
-  s.toast(`„${name}“ gespeichert (${(blob.size / 1e6).toLocaleString('de-DE', { maximumSignificantDigits: 2 })} MB).`);
+  s.toast(tr(`“${name}” saved (${(blob.size / 1e6).toLocaleString(locale(), { maximumSignificantDigits: 2 })} MB).`, `„${name}“ gespeichert (${(blob.size / 1e6).toLocaleString(locale(), { maximumSignificantDigits: 2 })} MB).`));
 }
 
 export async function openProject(file: File) {
@@ -57,14 +59,14 @@ export async function openProject(file: File) {
     head = JSON.parse(json);
     if (head.format !== 'Werkblick' || !head.files.length || head.files.some((f) => !found.has(f.path))) throw new Error();
   } catch {
-    throw new Error(`${file.name}: Die Datei ist beschädigt oder keine Werkblick-Datei.`);
+    throw new Error(tr(`${file.name}: The file is damaged or not a Werkblick file.`, `${file.name}: Die Datei ist beschädigt oder keine Werkblick-Datei.`));
   }
-  if (head.version > VERSION) throw new Error(`${file.name}: Die Datei stammt aus einer neueren Version von Werkblick. Bitte die Seite neu laden.`);
-  if (s.unsaved() && !confirm('Die geöffneten Modelle werden geschlossen. Nicht gespeicherte Maße und Farben gehen verloren. Fortfahren?')) return;
+  if (head.version > VERSION) throw new Error(tr(`${file.name}: the file comes from a newer version of Werkblick. Please reload the page.`, `${file.name}: Die Datei stammt aus einer neueren Version von Werkblick. Bitte die Seite neu laden.`));
+  if (s.unsaved() && !confirm(tr('The open models will be closed. Measurements and colours that have not been saved will be lost. Continue?', 'Die geöffneten Modelle werden geschlossen. Nicht gespeicherte Maße und Farben gehen verloren. Fortfahren?'))) return;
   for (const d of s.useStore.getState().docs) s.closeDoc(d.id);
 
   const { jobs } = await api.import(head.files.map((f) => new File([found.get(f.path)!], f.name)));
-  if (jobs.length !== head.files.length) throw new Error(`${file.name}: Eines der Modelle kann nicht gelesen werden.`);
+  if (jobs.length !== head.files.length) throw new Error(tr(`${file.name}: one of the models cannot be read.`, `${file.name}: Eines der Modelle kann nicht gelesen werden.`));
   const ids = await Promise.all(jobs.map(s.follow));
   const viewer = s.getViewer();
   if (!viewer || ids.some((id) => !id)) return; // reported or cancelled
@@ -77,10 +79,11 @@ export async function openProject(file: File) {
   if (head.files.some((f, i) => f.shape !== shape(ids[i]!))) {
     // Read differently by a newer version: what hangs on single faces could end up on others.
     Object.assign(work, { faces: new Map(), areas: new Map(), faceMaterials: new Map(), marks: [] });
-    s.toast('Farben und Markierungen einzelner Flächen passen nicht mehr zum Modell und wurden weggelassen.', 'error');
+    s.toast(tr('Colours and marks of single faces no longer match the model and were left out.', 'Farben und Markierungen einzelner Flächen passen nicht mehr zum Modell und wurden weggelassen.'), 'error');
   }
   work.moves ??= new Map(); // older files
   work.areas ??= new Map();
+  if (!work.frame || JSON.stringify(work.frame) === JSON.stringify(FILE)) work.frame = FILE;
   // Before `dyes`, a colour next to a material had always been chosen after it.
   if (!data.dyes) work.materials = new Map([...(work.materials ?? [])].map(([k, m]) => [k, dyed(m, work.paint.has(k))]));
   const mine = [...s.useStore.getState().tags];
@@ -97,4 +100,7 @@ export async function openProject(file: File) {
   for (const [k, v] of data.offsets) offsets.set(k, v);
   s.restore({ ...work, tags: mine, views: data.views.map((v: { pose: Parameters<typeof pose>[0] }) => ({ ...v, pose: pose(v.pose) })), staging: work.decals.length > 0 || work.materials.size > 0 }, { grain: 1, room: 'none', base: 0, technical: data.settings.mode !== 'real' && work.materials.size > 0, ...data.settings });
   viewer.goTo(pose(data.pose));
+  // Files from the time before there were two languages contain German labels only.
+  const old = work.measurements.filter((m) => m.variants.some((v) => typeof v.name === 'string') || m.rows.some((r) => typeof r.label === 'string' && /[a-z]/i.test(r.label.slice(1))));
+  if (old.length) await s.remeasure(old.map((m) => m.id));
 }

@@ -3,6 +3,8 @@
 import type { ReactNode } from 'react';
 
 import type { CutMesh } from './viewer/lasso';
+import type { Frame } from './frame';
+import { tr, type Text } from './i18n';
 
 export type Vec3 = [number, number, number];
 /** Where the user has put a part, seen from its place in the file: shift, or turn about the origin (quaternion) and then shift */
@@ -67,15 +69,16 @@ export interface Backend {
   entity(p: Pick): Promise<Entity>;
   pair(a: Pick, b: Pick): Promise<PairResult>;
   points(p: Pick[]): Promise<PointsResult>;
-  properties(nodes: NodeRef[]): Promise<Properties>;
+  /** With a coordinate system, the box follows its axes and is counted from its origin. */
+  properties(nodes: NodeRef[], frame?: Frame): Promise<Properties>;
   section(normal: Vec3, offset: number, nodes: NodeRef[]): Promise<Container>;
 }
 
 /** What else differs between the editions. */
 export interface Host {
-  accepts: string;
-  privacy: string;
-  systemTheme: string;
+  accepts: Text;
+  privacy: Text;
+  systemTheme: Text;
   /** Further toolbar entries */
   extras: ReactNode;
   start(on: { follow(job: string): void; offline(is: boolean): void; canSave(is: boolean): void }): () => void;
@@ -91,7 +94,7 @@ export interface Container { meta: any; get<T extends Typed>(name: string): T }
 /** Counterpart of `container.rs`: typed views without copying. */
 export function parseContainer(buffer: ArrayBuffer): Container {
   const head = new DataView(buffer);
-  if (head.getUint32(0, false) !== 0x57424331) throw new ApiError('Unerwartete Antwort des Servers');
+  if (head.getUint32(0, false) !== 0x57424331) throw new ApiError(tr('Unexpected answer from the server', 'Unerwartete Antwort des Servers'));
   const length = head.getUint32(4, true);
   const { meta, blobs } = JSON.parse(new TextDecoder().decode(new Uint8Array(buffer, 8, length)));
   const base = 8 + length;

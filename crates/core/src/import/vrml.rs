@@ -125,13 +125,13 @@ impl<'a> Parser<'a> {
             }
             _ => {}
         }
-        ensure!(self.next() == "{", "Die VRML-Datei ist fehlerhaft bei '{kind}'");
+        ensure!(self.next() == "{", "The VRML file is faulty at '{kind}'");
         let mut n = Vrml { kind: kind.to_owned(), name, fields: HashMap::new() };
         loop {
             let field = self.next();
             match field {
                 "}" => break,
-                "" => bail!("Die VRML-Datei ist unvollständig"),
+                "" => bail!("The VRML file is incomplete"),
                 "ROUTE" => self.at += 3,
                 _ => {
                     let v = self.value(depth)?;
@@ -159,7 +159,7 @@ impl<'a> Parser<'a> {
             self.at += 1;
             let mut nodes = Vec::new();
             while self.peek(0) != "]" {
-                ensure!(self.at < self.list.len(), "Die VRML-Datei ist unvollständig");
+                ensure!(self.at < self.list.len(), "The VRML file is incomplete");
                 if self.starts_node() {
                     nodes.extend(self.node(depth + 1)?);
                 } else {
@@ -187,8 +187,8 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
         bytes
     };
     let text = String::from_utf8_lossy(bytes);
-    ensure!(!text.starts_with("#VRML V1.0"), "VRML 1.0 wird nicht unterstützt, nur VRML 2.0");
-    ensure!(text.starts_with("#VRML V2.0") || text.starts_with("#X3D"), "Die Datei ist keine VRML-2.0-Datei");
+    ensure!(!text.starts_with("#VRML V1.0"), "VRML 1.0 is not supported, only VRML 2.0");
+    ensure!(text.starts_with("#VRML V2.0") || text.starts_with("#X3D"), "The file is not a VRML 2.0 file");
     let mut p = Parser { list: tokens(&text), at: 0, named: HashMap::new() };
     let mut scene = RawScene::default();
     let mut roots = Vec::new();
@@ -200,7 +200,7 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
                 p.skip();
                 p.skip(); // body or addresses
                 if body {
-                    scene.warnings.push("Eigene Bausteine (PROTO) der VRML-Datei werden nicht dargestellt.".into());
+                    scene.warnings.push("Custom building blocks (PROTO) of the VRML file are not displayed.".into());
                 }
             }
             "ROUTE" => p.at += 4,
@@ -215,7 +215,7 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
         r.place(n, top, name, 0)?;
     }
     for kind in r.missing {
-        r.scene.warnings.push(format!("VRML-Element {kind} wird nicht dargestellt."));
+        r.scene.warnings.push(format!("VRML element {kind} is not displayed."));
     }
     let mut scene = r.scene;
     // A single part needs no group around it.
@@ -305,7 +305,7 @@ impl Reader {
                 let forward = g.is("ccw", true);
                 for (f, poly) in index.split(|i| *i < 0).filter(|p| !p.is_empty()).enumerate() {
                     let mut poly: Vec<u32> = poly.iter().map(|i| *i as u32).collect();
-                    ensure!(poly.iter().all(|i| (*i as usize) < s.positions.len()), "Die VRML-Datei verweist auf nicht vorhandene Eckpunkte");
+                    ensure!(poly.iter().all(|i| (*i as usize) < s.positions.len()), "The VRML file refers to vertices that do not exist");
                     if !forward {
                         poly.reverse();
                     }

@@ -1,11 +1,12 @@
 import * as THREE from 'three';
 import type { Pick } from '../api';
+import type { Text } from '../i18n';
 import type { Leaf } from './model';
 
 /** What may be picked. `auto` prefers corners, then edges, then faces. */
 export type PickFilter = 'auto' | 'face' | 'edge' | 'point';
 
-export interface Hit { leaf: Leaf; pick: Pick; label: string }
+export interface Hit { leaf: Leaf; pick: Pick; label: Text }
 
 /** `only`: the parts themselves are not shown, just the section. */
 export interface Clip { normal: THREE.Vector3; offset: number; only: boolean }
@@ -72,7 +73,7 @@ export class Picker {
     if (cap && (!s || cap.point.distanceTo(ray.origin) <= s.distance + 1e-9)) {
       if (filter === 'edge') return null;
       const p = cap.corner ?? cap.point;
-      return { leaf: cap.leaf, label: cap.corner ? 'Eckpunkt der Schnittkontur' : 'Punkt auf Schnittfläche', pick: { doc: cap.leaf.doc, node: cap.leaf.node, kind: 'point', index: 0, point: p.toArray() } };
+      return { leaf: cap.leaf, label: cap.corner ? ['Corner of the section contour', 'Eckpunkt der Schnittkontur'] : ['Point on cut surface', 'Punkt auf Schnittfläche'], pick: { doc: cap.leaf.doc, node: cap.leaf.node, kind: 'point', index: 0, point: p.toArray() } };
     }
     if (s) return this.refine(s, x, y, filter);
     if (filter === 'face') return null;
@@ -106,7 +107,7 @@ export class Picker {
       THREE.Triangle.getBarycoord(s.point.clone().applyMatrix4(leaf.inverse), v[0], v[1], v[2], b);
       b.toArray().forEach((w, k) => n.addScaledVector(new THREE.Vector3().fromArray(part.normals, index(k) * 4).divideScalar(32767), w));
       n.transformDirection(leaf.matrix);
-      return { leaf, label: 'Fläche', pick: { ...base, kind: 'face', index: face, point: s.point.toArray(), normal: n.toArray() } };
+      return { leaf, label: ['Face', 'Fläche'], pick: { ...base, kind: 'face', index: face, point: s.point.toArray(), normal: n.toArray() } };
     };
     if (filter === 'face') return asFace();
 
@@ -148,15 +149,15 @@ export class Picker {
     }
     const corner = ends.filter((c) => c.d < SNAP && kept(c.point)).sort((a, b) => a.d - b.d)[0];
     if (corner) {
-      if (corner.mid) return { leaf, label: 'Kantenmitte', pick: { ...base, kind: 'point', index: 0, point: corner.point.toArray(), on: { kind: 'edge', index: corner.edge } } };
+      if (corner.mid) return { leaf, label: ['Middle of edge', 'Kantenmitte'], pick: { ...base, kind: 'point', index: 0, point: corner.point.toArray(), on: { kind: 'edge', index: corner.edge } } };
       const v = this.vertexAt(leaf, corner.point);
-      if (v >= 0) return { leaf, label: 'Eckpunkt', pick: { ...base, kind: 'vertex', index: v, point: corner.point.toArray() } };
+      if (v >= 0) return { leaf, label: ['Corner', 'Eckpunkt'], pick: { ...base, kind: 'vertex', index: v, point: corner.point.toArray() } };
     }
     if (filter === 'point') {
       const p = edge >= 0 ? onEdge : s.point;
-      return { leaf, label: edge >= 0 ? 'Punkt auf Kante' : 'Punkt auf Fläche', pick: { ...base, kind: 'point', index: 0, point: p.toArray(), on: edge >= 0 ? { kind: 'edge', index: edge } : { kind: 'face', index: face } } };
+      return { leaf, label: edge >= 0 ? ['Point on edge', 'Punkt auf Kante'] : ['Point on face', 'Punkt auf Fläche'], pick: { ...base, kind: 'point', index: 0, point: p.toArray(), on: edge >= 0 ? { kind: 'edge', index: edge } : { kind: 'face', index: face } } };
     }
-    if (edge >= 0) return { leaf, label: 'Kante', pick: { ...base, kind: 'edge', index: edge, point: onEdge.toArray() } };
+    if (edge >= 0) return { leaf, label: ['Edge', 'Kante'], pick: { ...base, kind: 'edge', index: edge, point: onEdge.toArray() } };
     return asFace();
   }
 

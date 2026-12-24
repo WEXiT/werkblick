@@ -4,6 +4,8 @@ import { LineMaterial } from 'three/addons/lines/LineMaterial.js';
 import { LineSegments2 } from 'three/addons/lines/LineSegments2.js';
 import { LineSegmentsGeometry } from 'three/addons/lines/LineSegmentsGeometry.js';
 import type { Container, Move, NodeRef, Pick, Vec3 } from '../api';
+import { FILE, type Frame } from '../frame';
+import { add, dot, sub } from '../vectors';
 import { CameraRig, lookAlong, VIEWS, type Pose, type StandardView } from './camera';
 import { Dimension, type Arc } from './dimension';
 import { isClear, lookNumber, lookOf, LOOKS, STRUCTURES, type LightId, type RoomId } from '../materials';
@@ -194,9 +196,9 @@ export class Viewer {
   /** Coordinate axis that points up most in the current view */
   private upright(): THREE.Vector3 {
     if (this.room.on) return this.room.up.clone();
-    const up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.rig.rotation);
+    const q = this.toFrame, up = new THREE.Vector3(0, 1, 0).applyQuaternion(this.rig.rotation).applyQuaternion(q.clone().invert());
     const i = up.toArray().reduce((b, x, k, a) => (Math.abs(x) > Math.abs(a[b]) + 1e-6 ? k : b), 0);
-    return new THREE.Vector3().setComponent(i, up.getComponent(i) < 0 ? -1 : 1);
+    return new THREE.Vector3().setComponent(i, up.getComponent(i) < 0 ? -1 : 1).applyQuaternion(q);
   }
 
   /** Starts or ends the presentation; `speed` in degrees per second. */
@@ -399,10 +401,21 @@ export class Viewer {
     this.studio.outdated(live);
   }
 
-  /** Coordinate system of the file, drawn at its origin inside the model. */
-  setSystem(on: boolean) {
-    if (on === this.systemOn) return;
+  private frame = FILE;
+  /** Turns what is meant for the axes of the file to those of the user's coordinate system. */
+  private get toFrame(): THREE.Quaternion {
+    return new THREE.Quaternion().setFromRotationMatrix(new THREE.Matrix4().makeBasis(...(this.frame.axes.map((a) => new THREE.Vector3(...a)) as [THREE.Vector3, THREE.Vector3, THREE.Vector3])));
+  }
+  /** Orientation for a standard view */
+  facing(name: StandardView): THREE.Quaternion {
+    return this.toFrame.multiply(VIEWS[name]);
+  }
+
+  /** Coordinate system for all coordinates, drawn at its origin inside the model. */
+  setSystem(on: boolean, frame: Frame) {
+    if (on === this.systemOn && frame === this.frame) return;
     this.systemOn = on;
+    this.frame = frame;
     this.updateBounds();
     this.invalidate();
   }
@@ -412,11 +425,12 @@ export class Viewer {
     this.extent.copy(this.sphere);
     if (!this.systemOn || box.isEmpty()) return;
     const size = this.sphere.radius;
-    for (const [dir, color, name] of AXES) {
-      const i = dir.indexOf(1);
+    const { origin, axes } = this.frame, corners = Array.from({ length: 8 }, (_, i): Vec3 => [i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z]);
+    for (const [unit, color, name] of AXES) {
+      const dir = axes[unit.indexOf(1)], reach = corners.map((c) => dot(sub(c, origin), dir));
       // Beyond the model on the positive side, and through it on the other.
-      const to = Math.max(box.max.getComponent(i), 0) + size * 0.25, from = Math.min(box.min.getComponent(i), 0);
-      const at = (v: number) => dir.map((d) => d * v) as Vec3;
+      const to = Math.max(...reach, 0) + size * 0.25, from = Math.min(...reach, 0);
+      const at = (v: number) => add(origin, dir, v);
       const plus = this.fatLine([[at(0), at(to)]], color, 2.5, false), minus = from < 0 && this.fatLine([[at(from), at(0)]], color, 1, false);
       if (plus) this.system.add(plus);
       if (minus) this.system.add(minus);
@@ -425,7 +439,7 @@ export class Viewer {
       this.system.add(s);
       this.extent.expandByPoint(s.position).expandByPoint(new THREE.Vector3(...at(from)));
     }
-    this.system.add(this.dots([[0, 0, 0]], this.theme.pick, 9));
+    this.system.add(this.dots([origin], this.theme.pick, 9));
   }
 
   box(leaves: Leaf[]): THREE.Box3 {
@@ -457,23 +471,24 @@ export class Viewer {
   }
 
   view(name: StandardView) {
-    this.fit(undefined, VIEWS[name]);
+    this.fit(undefined, this.facing(name));
   }
 
   /** Straightens the current view to the nearest axes of the coordinate system. */
   straighten() {
+    const q = this.toFrame, back = q.clone().invert();
     const nearest = (v: THREE.Vector3, not?: THREE.Vector3) => {
       const a = v.toArray().map((x, i) => (not?.getComponent(i) ? 0 : x));
       const i = a.reduce((b, x, k) => (Math.abs(x) > Math.abs(a[b]) + 1e-6 ? k : b), not?.getComponent(0) ? 1 : 0);
       return new THREE.Vector3().setComponent(i, a[i] < 0 ? -1 : 1);
     };
-    const dir = nearest(this.rig.direction), up = nearest(new THREE.Vector3(0, 1, 0).applyQuaternion(this.rig.rotation), dir);
-    this.fit(undefined, lookAlong(dir, up));
+    const dir = nearest(this.rig.direction.applyQuaternion(back)), up = nearest(new THREE.Vector3(0, 1, 0).applyQuaternion(this.rig.rotation).applyQuaternion(back), dir);
+    this.fit(undefined, lookAlong(dir.applyQuaternion(q), up.applyQuaternion(q)));
   }
 
   /** Looks perpendicularly onto a face. */
   face(normal: Vec3) {
-    this.fit(undefined, lookAlong(new THREE.Vector3(...normal).negate(), new THREE.Vector3(0, 0, 1)));
+    this.fit(undefined, lookAlong(new THREE.Vector3(...normal).negate(), new THREE.Vector3(...this.frame.axes[Math.abs(dot(normal, this.frame.axes[2])) > 0.999 ? 1 : 2])));
   }
 
   /** Turns the view as little as possible to bring `dir` onto a screen axis. */
@@ -572,8 +587,8 @@ export class Viewer {
     const s = 92;
     r.setViewport(8, 8, s, s);
     r.clearDepth();
-    this.axes.camera.quaternion.copy(this.rig.rotation);
-    this.axes.camera.position.set(0, 0, 5).applyQuaternion(this.rig.rotation);
+    this.axes.camera.quaternion.copy(this.toFrame.invert().multiply(this.rig.rotation));
+    this.axes.camera.position.set(0, 0, 5).applyQuaternion(this.axes.camera.quaternion);
     r.render(this.axes.scene, this.axes.camera);
     r.setViewport(0, 0, this.width, this.height);
   }

@@ -30,9 +30,9 @@ fn u16_at(d: &[u8], at: usize) -> Option<u16> {
 }
 
 pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
-    let (id, main) = Chunks(bytes).next().context("Die 3DS-Datei ist leer")?;
-    ensure!(id == 0x4D4D, "Die Datei ist keine 3DS-Datei");
-    let edit = find(main, 0x3D3D).context("Die 3DS-Datei enthält keine Geometrie")?;
+    let (id, main) = Chunks(bytes).next().context("The 3DS file is empty")?;
+    ensure!(id == 0x4D4D, "The file is not a 3DS file");
+    let edit = find(main, 0x3D3D).context("The 3DS file contains no geometry")?;
     let mut materials: HashMap<String, [f32; 4]> = HashMap::new();
     for (_, m) in Chunks(edit).filter(|c| c.0 == 0xAFFF) {
         let label = find(m, 0xA000).map(|d| cstr(d).0).unwrap_or_default();

@@ -1,4 +1,5 @@
 use super::*;
+use crate::words::word;
 
 pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
     let mut scene = RawScene::default();
@@ -6,10 +7,10 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
     // Many binary files start with "solid", so the size decides first.
     let binary = count.is_some_and(|n| bytes.len() == 84 + n * 50) || !looks_ascii(bytes);
     if binary {
-        let n = count.context("Die STL-Datei ist unvollständig")?;
+        let n = count.context("The STL file is incomplete")?;
         let available = (bytes.len() - 84) / 50;
         if available < n {
-            scene.warnings.push(format!("Datei ist abgeschnitten: {available} von {n} Dreiecken gelesen."));
+            scene.warnings.push(format!("The file is cut off: {available} of {n} triangles read."));
         }
         let mut s = Soup::default();
         for r in bytes[84..].chunks_exact(50).take(n) {
@@ -37,7 +38,7 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
                     solids.push((String::new(), Soup::default()));
                 }
                 let v: Vec<f64> = words.filter_map(|w| w.parse().ok()).collect();
-                ensure!(v.len() >= 3, "Ungültiger Eckpunkt in der STL-Datei: '{line}'");
+                ensure!(v.len() >= 3, "Invalid vertex in the STL file: '{line}'");
                 let s = &mut solids.last_mut().unwrap().1;
                 s.positions.push(DVec3::from_slice(&v));
                 if s.positions.len() % 3 == 0 {
@@ -54,7 +55,7 @@ pub fn read(bytes: &[u8], name: &str) -> Result<RawScene> {
         let label = match (label.is_empty(), parent) {
             (false, _) => label,
             (true, None) => name.to_owned(),
-            (true, Some(_)) => format!("Körper {}", i + 1),
+            (true, Some(_)) => format!("{} {}", word("Body", "Körper"), i + 1),
         };
         let m = scene.mesh(soup);
         scene.leaf(parent, label, m, DAffine3::IDENTITY, None);

@@ -5,6 +5,6 @@ fn main() {
         let mut r = winresource::WindowsResource::new();
         r.set_icon("res/werkblick.ico").set("ProductName", "Werkblick").set("FileDescription", "Werkblick");
         r.set_language(0x0407);
-        r.compile().expect("Windows-Ressourcen konnten nicht erstellt werden");
+        r.compile().expect("The Windows resources could not be created");
     }
 }

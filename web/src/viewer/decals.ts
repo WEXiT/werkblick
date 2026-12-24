@@ -2,6 +2,7 @@ import * as THREE from 'three';
 import type { Pick, Vec3 } from '../api';
 import { surfaceMaterial, setReal } from './materials';
 import type { Leaf, Model } from './model';
+import { tr, type Text } from '../i18n';
 
 /** A text or picture of the user's on the surface of a part. */
 export interface Decal {
@@ -19,7 +20,7 @@ export interface Decal {
   pick: Pick | null; up: Vec3;
 }
 
-export const FONTS: [string, string][] = [['"Segoe UI", system-ui, sans-serif', 'Modern'], ['Arial, Helvetica, sans-serif', 'Arial'], ['Georgia, "Times New Roman", serif', 'Klassisch'], ['Consolas, "Courier New", monospace', 'Technisch'], ['Impact, "Arial Narrow", sans-serif', 'Kräftig']];
+export const FONTS: [string, Text][] = [['"Segoe UI", system-ui, sans-serif', 'Modern'], ['Arial, Helvetica, sans-serif', 'Arial'], ['Georgia, "Times New Roman", serif', ['Classic', 'Klassisch']], ['Consolas, "Courier New", monospace', ['Technical', 'Technisch']], ['Impact, "Arial Narrow", sans-serif', ['Strong', 'Kräftig']]];
 
 interface Stamp { texture: THREE.Texture; aspect: number; width: number; height: number }
 interface Built { decal: Decal; stamp: Stamp; model: Model; leaf: Leaf; mesh: THREE.Mesh; place: THREE.Matrix4; /** Directions on the part */ axes: THREE.Vector3[] }
@@ -49,7 +50,7 @@ function stamp(d: Decal, ready: () => void): Stamp | null {
 const load = (url: string) => new Promise<HTMLImageElement>((done, failed) => {
   const i = new Image();
   i.onload = () => done(i);
-  i.onerror = () => failed(new Error('Das Bild kann nicht gelesen werden.'));
+  i.onerror = () => failed(new Error(tr('The picture cannot be read.', 'Das Bild kann nicht gelesen werden.')));
   i.src = url;
 });
 

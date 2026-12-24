@@ -1,6 +1,8 @@
 // A small PDF writer: text in the standard fonts every reader has, lines, areas and pictures.
 // Positions are in millimetres from the upper left corner.
 
+import { locale } from './i18n';
+
 const MM = 72 / 25.4;
 /** Characters of Windows-1252 above Latin-1 */
 const EXTRA: Record<string, number> = { '€': 128, '‚': 130, '„': 132, '…': 133, '‰': 137, 'Š': 138, 'Œ': 140, 'Ž': 142, '‘': 145, '’': 146, '“': 147, '”': 148, '•': 149, '–': 150, '—': 151, '™': 153, 'š': 154, 'œ': 156, 'ž': 158, 'Ÿ': 159 };
@@ -109,7 +111,7 @@ export class Pdf {
     const utf16 = `<feff${[...title].flatMap((c) => (c.length > 1 ? [c.charCodeAt(0), c.charCodeAt(1)] : [c.charCodeAt(0)])).map((c) => c.toString(16).padStart(4, '0')).join('')}>`;
     const info = this.add(`<< /Title ${utf16} /Producer (Werkblick) >>`);
     const font = (name: string) => [`<< /Type /Font /Subtype /Type1 /BaseFont /${name} /Encoding /WinAnsiEncoding >>`];
-    const all = [['<< /Type /Catalog /Pages 2 0 R /Lang (de-DE) >>'], [`<< /Type /Pages /Kids [${this.pages.map((p) => `${p.id} 0 R`).join(' ')}] /Count ${this.pages.length} >>`], font('Helvetica'), font('Helvetica-Bold'), ...this.objects];
+    const all = [[`<< /Type /Catalog /Pages 2 0 R /Lang (${locale()}) >>`], [`<< /Type /Pages /Kids [${this.pages.map((p) => `${p.id} 0 R`).join(' ')}] /Count ${this.pages.length} >>`], font('Helvetica'), font('Helvetica-Bold'), ...this.objects];
     const out: Uint8Array[] = [], offsets: number[] = [], encoder = new TextEncoder();
     let at = 0;
     const write = (s: string | Uint8Array) => { const b = typeof s === 'string' ? encoder.encode(s) : s; out.push(b); at += b.length; };

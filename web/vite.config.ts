@@ -2,8 +2,8 @@ import react from '@vitejs/plugin-react';
 import { fileURLToPath } from 'node:url';
 import { defineConfig } from 'vite';
 
-const DESCRIPTION = 'Werkblick öffnet STEP-, STL- und 3MF-Dateien im Browser und misst sie: Bohrungen, Längen, Abstände, Winkel, Wandstärken, Schnitte und Volumen. '
-  + 'Ein technischer 3D-CAD-Viewer mit Messwerkzeugen; Dateien werden lokal im Browser ausgewertet.';
+const DESCRIPTION = 'Werkblick opens STEP, STL and 3MF files in the browser and measures them: holes, lengths, distances, angles, wall thickness, sections and volume. '
+  + 'A technical 3D CAD viewer with measuring tools; files are evaluated locally in the browser.';
 
 // `--mode browser` builds the edition without a server.
 export default defineConfig(({ mode }) => {

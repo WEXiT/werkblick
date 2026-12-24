@@ -19,7 +19,7 @@ const IDLE_LIMIT: Duration = Duration::from_secs(200);
 
 pub fn run(o: Options) -> Result<()> {
     let files: Vec<PathBuf> = o.files.iter().map(|f| std::path::absolute(f).unwrap_or_else(|_| f.clone())).collect();
-    std::fs::create_dir_all(&o.data_dir).context("Der Datenordner kann nicht angelegt werden")?;
+    std::fs::create_dir_all(&o.data_dir).context("The data folder cannot be created")?;
     let lock = o.data_dir.join("instance.json");
     if o.window {
         if let Some(url) = hand_over(&lock, &files) {
@@ -45,7 +45,7 @@ pub fn run(o: Options) -> Result<()> {
         });
         let jobs: Vec<String> = files.into_iter().map(|f| store.import(f, None).id).collect();
         let url = window_url(port, &jobs);
-        println!("Werkblick läuft unter {url}");
+        println!("Werkblick is running at {url}");
         if o.window {
             show(&url, o.default_browser)?;
         }
@@ -111,7 +111,7 @@ fn show(url: &str, default_browser: bool) -> Result<()> {
     }
     let (cmd, args): (&str, &[&str]) =
         if cfg!(windows) { ("rundll32", &["url.dll,FileProtocolHandler"]) } else { ("xdg-open", &[]) };
-    std::process::Command::new(cmd).args(args).arg(url).spawn().context("Es konnte kein Browser geöffnet werden")?;
+    std::process::Command::new(cmd).args(args).arg(url).spawn().context("No browser could be opened")?;
     Ok(())
 }
 

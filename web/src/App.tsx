@@ -9,6 +9,7 @@ import { Viewport } from './components/Viewport';
 import { TOOLS, type Tool } from './measure';
 import * as s from './state';
 import type { StandardView } from './viewer/camera';
+import { tr } from './i18n';
 
 const VIEW_KEYS: StandardView[] = ['front', 'back', 'left', 'right', 'top', 'bottom', 'iso'];
 
@@ -21,6 +22,7 @@ export function App() {
   const [panel, setPanel] = useState<'tree' | 'inspector' | null>(null);
   const input = useRef<HTMLInputElement>(null);
   const theme = s.useStore((x) => x.settings.theme);
+  s.useStore((x) => x.settings.language); // everything is written anew when it changes
   const white = s.useStore((x) => x.settings.white);
   const toasts = s.useStore((x) => x.toasts);
   const offline = s.useStore((x) => x.offline);
@@ -99,7 +101,7 @@ export function App() {
       const state = s.useStore.getState(), viewer = s.getViewer();
       const tool = (Object.keys(TOOLS) as Exclude<Tool, 'select'>[]).find((t) => TOOLS[t].key === e.key.toUpperCase());
       if (e.key === 'Escape') s.escape();
-      else if (!state.docs.length) return;
+      else if (!state.docs.length || state.home) return;
       else if (state.lasso.length && (e.key === 'Enter' || e.key === 'Backspace')) e.key === 'Enter' ? void s.closeLasso() : s.undo();
       else if (tool === 'decal') s.setStaging(!state.staging);
       else if ((tool === 'move' || e.key === 'o') && api.place) state.tool === 'move' && state.turning === (e.key === 'o') ? s.setTool('select') : s.setMover(e.key === 'o');
@@ -139,10 +141,10 @@ export function App() {
       <Viewport onOpen={open} formats={info?.formats ?? []} />
       <Inspector />
       {showing && <ShowBar />}
-      {drag && <div className="drop"><p>Datei hier ablegen</p></div>}
-      {offline && <div className="offline" role="alert">Werkblick läuft nicht mehr. Bitte das Programm neu starten und diese Seite neu laden.</div>}
+      {drag && <div className="drop"><p>{tr('Drop file here', 'Datei hier ablegen')}</p></div>}
+      {offline && <div className="offline" role="alert">{tr('Werkblick is no longer running. Please restart the program and reload this page.', 'Werkblick läuft nicht mehr. Bitte das Programm neu starten und diese Seite neu laden.')}</div>}
       <div className="toasts" aria-live="polite">
-        {toasts.map((t) => <button key={t.id} className={`toast ${t.kind}`} title="Meldung schließen" onClick={() => s.dismiss(t.id)}>{t.text}</button>)}
+        {toasts.map((t) => <button key={t.id} className={`toast ${t.kind}`} title={tr('Close message', 'Meldung schließen')} onClick={() => s.dismiss(t.id)}>{t.text}</button>)}
       </div>
     </div>
   );

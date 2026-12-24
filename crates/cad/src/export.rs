@@ -34,11 +34,11 @@ pub fn refine(doc: &mut Document, shapes: &[u8], used: &[u32]) -> Result<()> {
     parts.dedup();
     let mut ranges = Vec::new();
     for &p in &parts {
-        let (at, len) = doc.scene.parts[p].brep.context("CAD-Körper fehlt")?;
+        let (at, len) = doc.scene.parts[p].brep.context("CAD body missing")?;
         ranges.extend([at, len]);
     }
     let fine = occt::document_from_shapes(shapes, &ranges).map_err(fail)?;
-    occt::document_tessellate(&fine, &occt::ImportOptions { relative_deflection: 0.0002, angular_deflection: 0.12 }).map_err(fail)?;
+    occt::document_tessellate(&fine, &occt::ImportOptions { relative_deflection: 0.0002, angular_deflection: 0.12, german: false }).map_err(fail)?;
     for (i, p) in parts.into_iter().enumerate() {
         let m = occt::document_part_mesh(&fine, i).map_err(fail)?;
         let old = &doc.parts[p];
@@ -89,7 +89,7 @@ pub fn export(doc: &Document, shapes: &[u8], o: &Options, path: &Path) -> Result
         };
         leaf.extend(id.map(|id| (i.node, id)));
     }
-    ensure!(!leaf.is_empty(), "Das Modell enthält keine Flächen");
+    ensure!(!leaf.is_empty(), "The model contains no faces");
 
     // Assemblies with something visible inside
     let mut children: Vec<Vec<u32>> = vec![vec![]; nodes.len()];
@@ -144,7 +144,7 @@ pub fn export(doc: &Document, shapes: &[u8], o: &Options, path: &Path) -> Result
         "step" => "step",
         "igs" => "iges",
         "brep" => "brep",
-        f => bail!("In das Format .{f} kann nicht gespeichert werden"),
+        f => bail!("Saving as .{f} is not possible"),
     };
     out.pin_mut().write(format, &path.to_string_lossy()).map_err(fail)?;
     if format == "step" {
@@ -160,7 +160,7 @@ fn product(doc: &Document, shapes: &[u8], i: &Item, bake: &DAffine3, out: &mut o
     let part = &doc.parts[i.part];
     let color = rgba(i.color);
     if let Some((at, len)) = doc.scene.parts[i.part].brep {
-        let bytes = shapes.get(at as usize..(at + len) as usize).context("CAD-Körper fehlt")?;
+        let bytes = shapes.get(at as usize..(at + len) as usize).context("CAD body missing")?;
         let colors: Vec<f32> = i.faces.iter().flat_map(|c| rgba(*c)).collect();
         return out.pin_mut().add_brep(bytes, &rows(bake), &i.name, &color, &colors).map(Some).map_err(fail);
     }
@@ -170,7 +170,7 @@ fn product(doc: &Document, shapes: &[u8], i: &Item, bake: &DAffine3, out: &mut o
     }
     let f = facets::build(&body, &part.mesh_faces);
     *faces += f.facets.len();
-    ensure!(*faces <= MAX_FACES, "Das Netz ist zu fein für STEP, IGES und BREP. Speichere es als STL, 3MF oder OBJ.");
+    ensure!(*faces <= MAX_FACES, "The mesh is too fine for STEP, IGES and BREP. Save it as STL, 3MF or OBJ.");
     let mut m = occt::Polyhedron {
         points: body.points.iter().flat_map(|p| p.to_array()).collect(),
         solid: f.shells.clone(),

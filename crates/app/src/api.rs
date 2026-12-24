@@ -19,7 +19,7 @@ use std::time::Instant;
 use tokio::io::AsyncWriteExt;
 use werkblick_core::import;
 use werkblick_core::section::Plane;
-use werkblick_measure::{Library, Measurer, NodeRef, Pick};
+use werkblick_measure::{Library, Measurer, NodeRef, Pick, Selection};
 
 #[derive(rust_embed::RustEmbed)]
 #[folder = "../../web/dist"]
@@ -171,7 +171,7 @@ async fn open(State(app): State<Shared>, headers: HeaderMap, Json(o): Json<Open>
 }
 
 async fn job(State(app): State<Shared>, Path(id): Path<String>) -> Api<Json<Value>> {
-    let j = app.store.job(&id).context("Vorgang nicht gefunden").map_err(|e| ApiError(StatusCode::NOT_FOUND, e))?;
+    let j = app.store.job(&id).context("Operation not found").map_err(|e| ApiError(StatusCode::NOT_FOUND, e))?;
     Ok(Json(serde_json::to_value(j)?))
 }
 
@@ -190,7 +190,7 @@ async fn scene(State(app): State<Shared>, Path(id): Path<String>) -> Api<Json<Va
 }
 
 async fn mesh(State(app): State<Shared>, Path(id): Path<String>) -> Api<Response> {
-    let data = tokio::fs::read(app.store.mesh_path(&id)?).await.context("Das Modell ist nicht mehr vorhanden")?;
+    let data = tokio::fs::read(app.store.mesh_path(&id)?).await.context("The model is no longer available")?;
     // Load in the background so that the first measurement is instantaneous.
     tokio::task::spawn_blocking(move || app.store.load(&id).map(|_| ()));
     Ok(([(header::CONTENT_TYPE, "application/octet-stream")], Body::from(data)).into_response())
@@ -224,8 +224,8 @@ async fn wall(State(app): State<Shared>, Json(p): Json<WallRequest>) -> Api<Json
     Ok(Json(blocking(app, move |a| Ok(serde_json::to_value(a.measure.wall(&p.pick, &p.visible)?)?)).await?))
 }
 
-async fn properties(State(app): State<Shared>, Json(n): Json<Vec<NodeRef>>) -> Api<Json<Value>> {
-    Ok(Json(blocking(app, move |a| a.measure.properties(&n)).await?))
+async fn properties(State(app): State<Shared>, Json(s): Json<Selection>) -> Api<Json<Value>> {
+    Ok(Json(blocking(app, move |a| a.measure.properties(&s.nodes, s.frame.as_ref())).await?))
 }
 
 #[derive(Deserialize)]

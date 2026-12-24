@@ -107,7 +107,7 @@ pub fn format_of(path: &Path) -> Option<&'static Format> {
 }
 
 pub fn read_mesh_file(path: &Path) -> Result<RawScene> {
-    read_mesh(path, &std::fs::read(path).context("Datei kann nicht gelesen werden")?)
+    read_mesh(path, &std::fs::read(path).context("The file cannot be opened for reading")?)
 }
 
 /// `path` names the format and the place of companion files.
@@ -126,12 +126,12 @@ pub fn read_mesh(path: &Path, bytes: &[u8]) -> Result<RawScene> {
         "dae" => dae::read(bytes, &stem),
         "3ds" => tds::read(bytes, &stem),
         "wrl" | "vrml" => vrml::read(bytes, &stem),
-        _ => bail!("Das Format .{ext} wird nicht unterstützt"),
+        _ => bail!("The format .{ext} is not supported"),
     }?;
-    ensure!(scene.meshes.iter().any(|m| !m.triangles.is_empty()), "Die Datei enthält keine Dreiecke");
+    ensure!(scene.meshes.iter().any(|m| !m.triangles.is_empty()), "The file contains no triangles");
     for m in &scene.meshes {
         let n = m.positions.len() as u32;
-        ensure!(m.triangles.iter().flatten().all(|&i| i < n), "Die Datei verweist auf nicht vorhandene Eckpunkte");
+        ensure!(m.triangles.iter().flatten().all(|&i| i < n), "The file refers to vertices that do not exist");
     }
     Ok(scene)
 }
@@ -145,12 +145,12 @@ pub fn inflate(bytes: &[u8]) -> Result<Vec<u8>> {
         let mut zip = zip::ZipArchive::new(std::io::Cursor::new(bytes))?;
         let index = (0..zip.len())
             .find(|&i| zip.by_index(i).is_ok_and(|f| f.is_file()))
-            .context("Das Archiv ist leer")?;
+            .context("The archive is empty")?;
         zip.by_index(index)?.take(MAX_INFLATED).read_to_end(&mut out)?;
     } else {
         bail!("Unbekannte Komprimierung");
     }
-    ensure!((out.len() as u64) < MAX_INFLATED, "Die entpackte Datei ist zu groß");
+    ensure!((out.len() as u64) < MAX_INFLATED, "The unpacked file is too large");
     Ok(out)
 }
 
@@ -161,9 +161,9 @@ fn companion(dir: &Path, reference: &str) -> Result<PathBuf> {
     if rel.components().all(|c| matches!(c, Component::Normal(_) | Component::CurDir)) && direct.is_file() {
         return Ok(direct);
     }
-    let name = rel.file_name().context("Ungültiger Dateiverweis")?;
+    let name = rel.file_name().context("Invalid file reference")?;
     let flat = dir.join(name);
-    ensure!(flat.is_file(), "Begleitdatei '{}' fehlt", name.to_string_lossy());
+    ensure!(flat.is_file(), "Companion file '{}' is missing", name.to_string_lossy());
     Ok(flat)
 }
 

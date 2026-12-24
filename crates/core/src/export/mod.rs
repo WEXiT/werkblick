@@ -100,7 +100,7 @@ pub fn items(doc: &Document, o: &Options) -> Result<Vec<Item>> {
         }
         out.push(Item { node, name: nodes[node as usize].name.clone(), part, world: *world, color, faces });
     }
-    ensure!(!out.is_empty(), "Es ist kein Bauteil sichtbar, das gespeichert werden kann");
+    ensure!(!out.is_empty(), "No part is visible that could be saved");
     Ok(out)
 }
 
@@ -249,7 +249,7 @@ pub fn write(doc: &Document, o: &Options) -> Result<Vec<u8>> {
         })
         .filter(|(_, b)| !b.tris.is_empty())
         .collect();
-    ensure!(!bodies.is_empty(), "Das Modell enthält keine Flächen");
+    ensure!(!bodies.is_empty(), "The model contains no faces");
     let list = &bodies;
     Ok(match o.format.as_str() {
         "stl" => formats::stl(list),
@@ -262,6 +262,6 @@ pub fn write(doc: &Document, o: &Options) -> Result<Vec<u8>> {
         "dae" => formats::dae(list, &o.date).into_bytes(),
         "3ds" => formats::tds(list)?,
         "wrl" => formats::vrml(list).into_bytes(),
-        f => bail!("In das Format .{f} kann nicht gespeichert werden"),
+        f => bail!("Saving as .{f} is not possible"),
     })
 }

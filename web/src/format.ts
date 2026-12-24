@@ -1,4 +1,5 @@
 import type { Entity, Geometry, Vec3 } from './api';
+import { locale, type Text } from './i18n';
 
 export type Quantity = 'length' | 'area' | 'volume' | 'angle' | 'mass' | 'count';
 /** `radius`: show round dimensions as R instead of Ø. */
@@ -24,7 +25,7 @@ export function unitOf(q: Quantity, u: Units): string {
 export function number(value: number, decimals: number): string {
   // Avoid "-0,00"
   const v = Math.abs(value) < 0.5 * 10 ** -decimals ? 0 : value;
-  return v.toLocaleString('de-DE', { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
+  return v.toLocaleString(locale(), { minimumFractionDigits: decimals, maximumFractionDigits: decimals });
 }
 
 /** Never more than three; an inch is 25.4 mm and gets one digit more. */
@@ -41,14 +42,14 @@ export function format(value: number, q: Quantity, u: Units): string {
 export const formatPoint = (p: Vec3, u: Units) =>
   p.map((v, i) => `${'XYZ'[i]} ${number(convert(v, 'length', u), lengthDecimals(u))}`).join('   ');
 
-const NAMES: Record<Geometry, string> = {
-  plane: 'Ebene Fläche', cylinder: 'Zylinderfläche', cone: 'Kegelfläche', sphere: 'Kugelfläche', torus: 'Torusfläche', freeform: 'Freiformfläche',
-  line: 'Gerade Kante', circle: 'Kreiskante', ellipse: 'Ellipsenkante', curve: 'Kurvenkante', vertex: 'Eckpunkt', point: 'Punkt',
+const NAMES: Record<Geometry, Text> = {
+  plane: ['Flat face', 'Ebene Fläche'], cylinder: ['Cylinder face', 'Zylinderfläche'], cone: ['Cone face', 'Kegelfläche'], sphere: ['Sphere face', 'Kugelfläche'], torus: ['Torus face', 'Torusfläche'], freeform: ['Freeform face', 'Freiformfläche'],
+  line: ['Straight edge', 'Gerade Kante'], circle: ['Circular edge', 'Kreiskante'], ellipse: ['Elliptical edge', 'Ellipsenkante'], curve: ['Curved edge', 'Kurvenkante'], vertex: ['Corner', 'Eckpunkt'], point: ['Point', 'Punkt'],
 };
 
-export function describe(e: Entity): string {
-  if (e.geometry === 'cylinder' && e.is_hole) return isFull(e) ? 'Bohrung' : 'Innenrundung';
-  if (e.geometry === 'circle' && !isFull(e)) return 'Kreisbogen';
+export function describe(e: Entity): Text {
+  if (e.geometry === 'cylinder' && e.is_hole) return isFull(e) ? ['Hole', 'Bohrung'] : ['Inner round', 'Innenrundung'];
+  if (e.geometry === 'circle' && !isFull(e)) return ['Arc', 'Kreisbogen'];
   return NAMES[e.geometry];
 }
 

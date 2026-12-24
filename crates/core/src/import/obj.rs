@@ -32,16 +32,16 @@ pub fn read(bytes: &[u8], name: &str, dir: &Path) -> Result<RawScene> {
         match key {
             "v" => {
                 let v: Vec<f64> = floats(rest).take(6).collect();
-                ensure!(v.len() >= 3, "Ungültiger Eckpunkt in der OBJ-Datei: '{line}'");
+                ensure!(v.len() >= 3, "Invalid vertex in the OBJ file: '{line}'");
                 points.push(DVec3::from_slice(&v));
                 rgb.push((v.len() == 6).then(|| [v[3] as f32, v[4] as f32, v[5] as f32, 1.0]));
             }
             "f" => {
                 poly.clear();
                 for w in rest.split_ascii_whitespace() {
-                    let i: i64 = w.split('/').next().unwrap_or("").parse().with_context(|| format!("Ungültige Fläche: '{line}'"))?;
+                    let i: i64 = w.split('/').next().unwrap_or("").parse().with_context(|| format!("Invalid face: '{line}'"))?;
                     let i = if i < 0 { points.len() as i64 + i } else { i - 1 };
-                    ensure!((0..points.len() as i64).contains(&i), "Fläche verweist auf unbekannten Eckpunkt: '{line}'");
+                    ensure!((0..points.len() as i64).contains(&i), "Face refers to an unknown vertex: '{line}'");
                     poly.push(i as u32);
                 }
                 let g = groups.last_mut().unwrap();
@@ -54,7 +54,7 @@ pub fn read(bytes: &[u8], name: &str, dir: &Path) -> Result<RawScene> {
             "usemtl" => color = materials.get(rest.trim()).copied(),
             "mtllib" => match companion(dir, rest.trim()).and_then(|p| Ok(std::fs::read(p)?)) {
                 Ok(b) => read_mtl(&String::from_utf8_lossy(&b), &mut materials),
-                Err(_) => scene.warnings.push(format!("Materialdatei '{}' wurde nicht gefunden; Farben fehlen.", rest.trim())),
+                Err(_) => scene.warnings.push(format!("Material file '{}' was not found; colours are missing.", rest.trim())),
             },
             _ => {}
         }
