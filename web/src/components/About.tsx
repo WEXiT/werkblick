@@ -1,5 +1,6 @@
-import type { ReactNode } from 'react';
-import { tr, type Language } from '../i18n';
+import { useEffect, useState, type ReactNode } from 'react';
+import { host } from '#backend';
+import { say, tr, type Language } from '../i18n';
 
 export const REPOSITORY = 'https://github.com/WEXiT/werkblick';
 
@@ -26,6 +27,38 @@ export function Flag({ of }: { of: Language }) {
 
 const Out = ({ to, children }: { to: string; children: ReactNode }) => <a href={to} target="_blank" rel="noopener noreferrer">{children}</a>;
 
+interface Licences { list: { name: string; version: string; license: string; url: string; texts: number[] }[]; texts: string[] }
+let licences: Promise<Licences> | undefined;
+const load = () => (licences ??= fetch('licenses.json').then((r) => (r.ok ? r.json() : Promise.reject(new Error(r.statusText)))).catch((e) => { licences = undefined; throw e; }));
+
+/** Everything the program contains; a click shows the licence text. */
+function Libraries() {
+  const [all, setAll] = useState<Licences>(), [open, setOpen] = useState(''), [failed, setFailed] = useState(false);
+  useEffect(() => {
+    let gone = false;
+    load().then((l) => { if (!gone) setAll(l); }, () => { if (!gone) setFailed(true); });
+    return () => { gone = true; };
+  }, []);
+  if (failed) return <p>{tr('The list could not be loaded.', 'Die Liste konnte nicht geladen werden.')}</p>;
+  return (
+    <>
+      <h2>{tr('Libraries it contains', 'Enthaltene Bibliotheken')}{all && ` (${all.list.length})`}</h2>
+      <p>{tr('A click shows the licence.', 'Ein Klick zeigt die Lizenz.')}</p>
+      <ul className="libraries">
+        {all?.list.map((p) => {
+          const id = `${p.name} ${p.version}`, on = open === id;
+          return (
+            <li key={id}>
+              <button aria-expanded={on} onClick={() => setOpen(on ? '' : id)}><span>{p.name} <small>{p.version}</small></span><small>{p.license}</small></button>
+              {on && <div>{p.url && <Out to={p.url}>{p.url.replace(/^https:\/\/(www\.)?/, '')}</Out>}<pre tabIndex={0}>{p.texts.map((t) => all.texts[t]).join('\n\n')}</pre></div>}
+            </li>
+          );
+        })}
+      </ul>
+    </>
+  );
+}
+
 /** Who made it, and the licences of everything in it */
 export function About({ version }: { version: string }) {
   return (
@@ -34,9 +67,12 @@ export function About({ version }: { version: string }) {
       <p>{tr('Version', 'Version')} {version}<br /><b>DENNIS REUTHER</b></p>
       <p><Out to={REPOSITORY}>github.com/WEXiT/werkblick</Out></p>
       <h2>{tr('Licences', 'Lizenzen')}</h2>
-      <p>{tr('Licence:', 'Lizenz:')} <Out to={`${REPOSITORY}/blob/main/LICENSE`}>MIT</Out>.</p>
+      <p>{tr('Licence of Werkblick:', 'Lizenz von Werkblick:')} <Out to={`${REPOSITORY}/blob/main/LICENSE`}>MIT</Out>.</p>
       <p>{tr('The browser version contains Open CASCADE Technology 8 (LGPL-2.1 with exception), statically linked into a WebAssembly module of its own. With the scripts in', 'Die Browser-Version enthält Open CASCADE Technology 8 (LGPL-2.1 mit Ausnahme), statisch gebunden in ein eigenes WebAssembly-Modul. Mit den Skripten in')} <Out to={`${REPOSITORY}/tree/main/scripts`}>scripts</Out> {tr('it can be rebuilt with a modified version of the library.', 'lässt es sich mit einer geänderten Fassung der Bibliothek neu bauen.')}</p>
       <p>{tr('All licence texts come with this version as', 'Alle Lizenztexte liegen der Version als')} <Out to="licenses.txt">licenses.txt</Out>{tr('.', ' bei.')}</p>
+      <Libraries />
+      <h2>{tr('Privacy', 'Datenschutz')}</h2>
+      <p>{say(host.privacy)}</p>
     </div>
   );
 }

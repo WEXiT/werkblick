@@ -4,7 +4,7 @@ members = ["crates/occt", "crates/core", "crates/measure", "crates/cad", "crates
 default-members = ["crates/app"]
 
 [workspace.package]
-version = "1.4.2"
+version = "1.4.3"
 edition = "2021"
 license = "MIT"
 

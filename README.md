@@ -68,4 +68,4 @@ To build it yourself, see the [guide](docs/GUIDE.md#building-it-yourself). The b
 
 ## Licence
 
-[MIT](LICENSE). The browser version contains Open CASCADE Technology 8 (LGPL-2.1 with exception), statically linked into a WebAssembly module of its own. With the scripts in `scripts` it can be rebuilt with a modified version of the library. All licence texts come with this version as `licenses.txt`.
+[MIT](LICENSE). The browser version contains Open CASCADE Technology 8 (LGPL-2.1 with exception), statically linked into a WebAssembly module of its own. With the scripts in `scripts` it can be rebuilt with a modified version of the library. All licence texts come with this version as `licenses.txt`; the info menu lists every library with its licence.
