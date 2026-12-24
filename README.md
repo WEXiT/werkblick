@@ -9,6 +9,8 @@
 
 **[Open the live version](https://wexit.github.io/werkblick/)** · [Download the latest version](https://github.com/WEXiT/werkblick/releases/latest) · [Guide](docs/GUIDE.md)
 
+https://github.com/user-attachments/assets/5a767f84-2bcc-47b9-98bb-c3b038aaf4fd
+
 ![WERKBLICK with an assembly and measurements](docs/werkblick.jpg)
 
 ## What is WERKBLICK?
