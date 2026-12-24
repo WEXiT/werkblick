@@ -2,7 +2,8 @@
 
 import { api } from '#backend';
 import type { Entity, NodeRef, Pick, Span, Vec3 } from './api';
-import { describe, format, formatPoint, isFull, type Quantity, type Units } from './format';
+import { convert, describe, format, formatPoint, isFull, lengthDecimals, number, type Quantity, type Units } from './format';
+import type { Dimensioned } from './placing';
 import { along as partsOf, centreOf, FILE, inside, type Frame } from './frame';
 import { onArc, type Arc } from './viewer/dimension';
 import type { PickFilter } from './viewer/picking';
@@ -27,8 +28,8 @@ export interface Measurement {
   text?: string; // replaces `main` in labels (coordinates)
   rows: Row[];
   variants: Variant[]; variant: number;
-  /** Drawn for round elements in addition to `lines`: across as Ø, from the centre as R. */
-  round?: { center: Vec3; rim: Vec3; label: 'rim' | 'middle' };
+  /** Drawn for round elements in addition to `lines`: across as Ø, from the centre as R. A sphere has no axis. */
+  round?: { center: Vec3; rim: Vec3; label: 'rim' | 'middle'; axis?: Vec3 | null };
   lines: Vec3[][]; points: Vec3[]; anchor: Vec3;
   /** Thin auxiliary lines */
   guides?: Vec3[][];
@@ -49,16 +50,28 @@ export function mainText(m: Measurement, u: Units): string {
 
 /** What is drawn in the model, depending on the choice of Ø or R. */
 export function drawing(m: Measurement, u: Units): Pick3 {
-  if (!m.round) return m;
-  const { center, rim, label } = m.round;
-  const from = u.radius ? center : add(center, sub(center, rim));
-  return { lines: [[from, rim], ...m.lines], points: u.radius ? [...m.points, center] : m.points, anchor: label === 'rim' ? rim : mid(from, rim) };
+  if (m.round) {
+    const { center, rim, label, axis = null } = m.round, radius = m.main.radius ?? len(sub(rim, center));
+    return { lines: m.lines, points: [...m.points, center], anchor: label === 'rim' ? rim : u.radius ? mid(center, rim) : center, what: { kind: 'round', center, radius, axis, rim, radial: u.radius } };
+  }
+  // Distances, walls, and the length of a straight edge
+  const edge = m.tool === 'element' && m.main.prefix === 'L ' && m.points.length === 2 && Math.abs(len(sub(m.points[1], m.points[0])) - m.main.value) < 1e-4 * m.main.value;
+  const span = edge ? m.points : m.tool === 'distance' || m.tool === 'wall' ? m.lines[0] : [];
+  if (span.length !== 2 || len(sub(span[1], span[0])) < 1e-9) return m;
+  return { lines: edge ? m.lines : m.lines.slice(1), points: edge ? m.points : [...m.points, ...span], guides: m.guides, arc: m.arc, anchor: m.anchor, what: { kind: 'line', a: span[0], b: span[1] } };
 }
-type Pick3 = { lines: Vec3[][]; points: Vec3[]; guides?: Vec3[][]; arc?: Arc; anchor: Vec3 };
+type Pick3 = { lines: Vec3[][]; points: Vec3[]; guides?: Vec3[][]; arc?: Arc; anchor: Vec3; what?: Dimensioned };
 
-/** Coordinates, for points, or the value */
+/** Second line of a text in the model: centre of a round shape, or a distance along the axes. */
+export function detail(m: Measurement, u: Units, f: Frame): string {
+  const way = m.tool === 'distance' && !m.variants[m.variant].axis ? m.lines[0] : null;
+  const values = m.round ? inside(m.round.center, f) : way ? partsOf(sub(way[1], way[0]), f).map(Math.abs) : [];
+  return values.length ? `(${values.map((v) => number(convert(v, 'length', u), lengthDecimals(u))).join(tr(', ', '; '))})` : '';
+}
+
 /** What stands at a measurement in the model */
 export const labelText = (m: Measurement, u: Units, f: Frame): string => [m.name ? say(m.name).trim() : '', shownText(m, u, f)].filter(Boolean).join(' ');
+/** Coordinates, for points, or the value */
 export const shownText = (m: Measurement, u: Units, f: Frame): string => (m.text ? formatPoint(inside(m.anchor, f), u) : mainText(m, u));
 
 export const TOOLS: Record<Exclude<Tool, 'select'>, { name: Text; hint: Text[]; filters: PickFilter[]; key: string; picks: number }> = {
@@ -105,8 +118,9 @@ function entity(p: Pick): Promise<Entity> {
 /** Call when parts have moved. */
 export const forget = () => known.clear();
 
-/** What a click on this element will show. */
-export const preview = async (p: Pick, f: Frame): Promise<Measurement> => element(p, await entity(p), f);
+/** What a click will show that completes a measurement; for a few tools it would take too long or say nothing. */
+export const preview = async (tool: Tool, picks: Pick[], f: Frame): Promise<Measurement | null> =>
+  (['element', 'distance', 'angle', 'angle3', 'circle3', 'point', 'wall'].includes(tool) && picks.length === TOOLS[tool as 'element'].picks ? measure(tool, picks, f) : null);
 
 /** `f` is the coordinate system the coordinates are for, `nodes` the parts the centre finder takes together. */
 export async function measure(tool: Tool, picks: Pick[], f: Frame, nodes?: NodeRef[]): Promise<Measurement> {
@@ -164,7 +178,7 @@ function element(p: Pick, e: Entity, f: Frame): Measurement {
     // Level with the click, at right angles to the axis
     const t = sub(p.point, c), d = e.geometry === 'sphere' ? null : e.direction;
     const center = d ? add(c, d, dot(t, d)) : c;
-    circle = { center, rim: add(center, unit(sub(p.point, center)), e.radius!), label: 'rim' };
+    circle = { center, rim: add(center, unit(sub(p.point, center)), e.radius!), label: 'rim', axis: d && unit(d) };
   } else if (e.start && e.end) points = [e.start, e.end];
   return create('element', describe(e), { exact: e.exact, main, rows, points, round: circle, anchor: p.point, picks: [p],
     sub: e.geometry === 'cylinder' && e.axial_length !== null ? { label: e.is_hole ? ['Depth', 'Tiefe'] : ['Height', 'Höhe'], value: e.axial_length, quantity: 'length' } : undefined });
@@ -315,7 +329,7 @@ async function threePoints(tool: 'angle3' | 'circle3', picks: Pick[], f: Frame):
       { label: ['Circumference', 'Umfang'], value: 2 * PI * radius, quantity: 'length' },
       ...xyz(center, f, centre),
     ],
-    lines: [ring], points: [a, b, c], anchor: center, round: { center, rim: a, label: 'middle' },
+    lines: [ring], points: [a, b, c], anchor: center, round: { center, rim: a, label: 'middle', axis: unit(r.circle.axis) },
   });
 }
 

@@ -62,6 +62,37 @@ export class Part {
     return out;
   }
 
+  /** From a mesh: the points along its curves are corners of the file, not of the display only. */
+  meshed = false;
+  private caught: Float32Array | null = null;
+  /** Points that can be caught for measuring */
+  get snaps(): Float32Array {
+    if (!this.meshed) return this.vertices;
+    if (!this.caught) {
+      this.caught = new Float32Array(this.vertices.length + this.edgePoints.length);
+      this.caught.set(this.vertices);
+      this.caught.set(this.edgePoints, this.vertices.length);
+    }
+    return this.caught;
+  }
+  /** Room around each of them: the way to its neighbours along a curve, for corners the longest edge that ends there. */
+  gaps(): Float32Array {
+    const out = new Float32Array(this.snaps.length / 3), { edgePoints: p, edgeStart: s, vertices: v } = this, first = v.length / 3;
+    const grid = Math.max(this.box.getSize(new THREE.Vector3()).length(), 1e-6) * 1e-5, key = (a: Float32Array, i: number) => `${Math.round(a[i * 3] / grid)},${Math.round(a[i * 3 + 1] / grid)},${Math.round(a[i * 3 + 2] / grid)}`;
+    const corners = new Map<string, number>();
+    for (let e = 0; e + 1 < s.length; e++) {
+      let all = 0;
+      for (let i = s[e]; i + 1 < s[e + 1]; i++) {
+        const l = Math.hypot(p[i * 3] - p[i * 3 + 3], p[i * 3 + 1] - p[i * 3 + 4], p[i * 3 + 2] - p[i * 3 + 5]);
+        all += l;
+        if (this.meshed) { out[first + i] = l; out[first + i + 1] = l; }
+      }
+      for (const i of [s[e], s[e + 1] - 1]) corners.set(key(p, i), Math.max(corners.get(key(p, i)) ?? 0, all));
+    }
+    for (let i = 0; i < first; i++) out[i] = corners.get(key(v, i)) ?? 0;
+    return out;
+  }
+
   private axis = -1;
   /** The axis most of the surface runs along (0 to 2): shafts have their lines lengthwise, and so do bars. */
   get grain(): number {
@@ -204,6 +235,7 @@ export class Model {
 
   constructor(readonly doc: string, readonly scene: Scene, data: Container) {
     const parts = readParts(data);
+    for (const p of parts) p.meshed = !scene.exact;
     const world: THREE.Matrix4[] = [];
     scene.nodes.forEach((n, i) => {
       const t = n.transform;

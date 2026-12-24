@@ -59,7 +59,13 @@ Straight edges and arcs that run smoothly into each other are measured one by on
 
 **Name a measurement:** enter a name in the list on the right, or right-click the label and choose **Give it a name**. The name appears in the model in front of the value, in the table and in the data sheet.
 
-**Move a measurement:** drag its label with the mouse.
+**Before the click:** pointing at a hole, an edge or a face already shows its size, for circles also the centre. Once the first place of a distance, an angle or a wall is chosen, the value to the place under the mouse is shown live.
+
+**Points to catch:** with Distance, Coordinate, the 3-point tools and a new coordinate system, small orange squares show the points you can catch: corners, and in STL and 3MF files the points along curves as well. Where they would be too close together they appear as you zoom in. The first point chosen turns into a green square.
+
+**Labels:** below a diameter stand the coordinates of its centre, below a distance its parts along X, Y and Z.
+
+**Move a measurement:** drag its label with the mouse. The dimension line follows: around the centre of a circle, or away from the measured points with extension lines. The label keeps its place on the part when you turn the view.
 
 **Save:** above the list, as a table (CSV, for Excel) or as a picture (PNG).
 

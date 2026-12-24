@@ -19,6 +19,9 @@ interface Surface { leaf: Leaf; distance: number; point: THREE.Vector3; triangle
 const SNAP = 9; // pixels
 
 export class Picker {
+  /** The points along the curves of meshes can be caught as well. */
+  points = false;
+
   constructor(
     private readonly camera: () => THREE.Camera,
     private readonly size: () => { width: number; height: number },
@@ -123,6 +126,7 @@ export class Picker {
 
     let edge = -1, edgeDistance = filter === 'edge' ? Infinity : SNAP, onEdge = s.point;
     const ends: { point: THREE.Vector3; mid: boolean; d: number; edge: number }[] = [];
+    let mesh: THREE.Vector3 | null = null, meshDistance = filter === 'point' ? SNAP : 4.5;
     for (let k = part.faceEdgeStart[face]; k < part.faceEdgeStart[face + 1]; k++) {
       const e = part.faceEdges[k], a = part.edgeStart[e], z = part.edgeStart[e + 1];
       let [px, py] = z > a ? screen(part.edgePoints, a) : [0, 0];
@@ -134,6 +138,14 @@ export class Picker {
         if (d < edgeDistance) {
           const p = world(part.edgePoints, i).lerp(world(part.edgePoints, i + 1), t);
           if (kept(p)) { edge = e; edgeDistance = d; onEdge = p; }
+        }
+        if (this.points && part.meshed && i + 2 < z && filter !== 'edge') {
+          // Close together, such points would leave nothing of the edge to be caught.
+          const near = Math.hypot(qx - x, qy - y);
+          if (near < meshDistance && (filter === 'point' || l > 11 ** 2)) {
+            const p = world(part.edgePoints, i + 1);
+            if (kept(p)) { mesh = p; meshDistance = near; }
+          }
         }
         [px, py] = [qx, qy];
       }
@@ -148,6 +160,7 @@ export class Picker {
       }
     }
     const corner = ends.filter((c) => c.d < SNAP && kept(c.point)).sort((a, b) => a.d - b.d)[0];
+    if (mesh && !(corner && corner.d <= meshDistance)) return { leaf, label: ['Point of the mesh', 'Netzpunkt'], pick: { ...base, kind: 'point', index: 0, point: mesh.toArray() } };
     if (corner) {
       if (corner.mid) return { leaf, label: ['Middle of edge', 'Kantenmitte'], pick: { ...base, kind: 'point', index: 0, point: corner.point.toArray(), on: { kind: 'edge', index: corner.edge } } };
       const v = this.vertexAt(leaf, corner.point);

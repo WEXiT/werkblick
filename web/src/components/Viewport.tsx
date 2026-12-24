@@ -1,16 +1,17 @@
 import { Eraser, FileUp, MousePointer2, Ruler, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, host } from '#backend';
-import type { Info } from '../api';
+import type { Info, Vec3 } from '../api';
 import { ARROW, isShown, layout, notes, paintNotes, type Note } from '../callouts';
 import { formatPoint } from '../format';
 import { PALETTE, type Mark, type Tag } from '../tags';
-import { offsets } from '../labels';
+import { offsets, placeOf, places } from '../labels';
 import { Colors } from './Colors';
 import { Lasso } from './Lasso';
 import { MoveBar } from './MoveBar';
 import { KEEP, lookName } from '../materials';
-import { drawing, nameOf, preview, shownText, TOOLS, type Measurement } from '../measure';
+import { detail, drawing, nameOf, preview, shownText, TOOLS, type Measurement } from '../measure';
+import { figure, middle, placeAt } from '../placing';
 import * as s from '../state';
 import { arcPoints } from '../viewer/dimension';
 import { keyOf } from '../viewer/model';
@@ -32,6 +33,8 @@ function theme(): Theme {
 
 /** Where labels currently are, after avoiding each other. */
 const spots = new Map<string, [number, number]>();
+/** Middle of the texts on dimension lines */
+const texts = new Map<string, { x: number; y: number }>();
 
 export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['formats'] }) {
   const canvas = useRef<HTMLCanvasElement>(null);
@@ -49,6 +52,7 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
       const el = labels.current.get(m.id), leader = leaders.current.get(m.id);
       if (!el || !leader) continue;
       spots.set(m.id, [dx, dy]);
+      if (m.what) texts.set(m.id, { x, y });
       el.style.transform = `translate(${x + dx}px, ${y + dy}px) translate(-50%, -50%)`;
       el.style.visibility = leader.style.visibility = off ? 'hidden' : 'visible';
       el.classList.toggle('back', back);
@@ -72,6 +76,7 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
         drop: s.drop,
         pictures: () => s.useStore.setState((x) => ({ decals: [...x.decals] })),
         frame: place,
+        arrange: () => { const v = s.getViewer(); if (v) layout(v, s.live(s.useStore.getState())); },
       });
     } catch {
       setError(true);
@@ -92,7 +97,8 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
     const current = x.measurements.find((m) => m.id === x.active);
     s.getViewer()?.showPicks(x.picks.length ? x.picks : current?.picks ?? [], x.picks.length > 0);
   };
-  useEffect(redraw, [measurements, active, picks, docs, settings.radius, marks, tags, hidden, st.moves, st.shift, st.outdated]);
+  // Longer or shorter texts may need other places.
+  useEffect(redraw, [measurements, active, picks, docs, settings.radius, settings.inch, settings.decimals, settings.language, st.frame, marks, tags, hidden, st.moves, st.shift, st.outdated]);
   useEffect(() => {
     if (!menu) return;
     const close = (e: Event) => { if (!(e.target as HTMLElement).closest?.('.context')) s.openMenu(null); };
@@ -121,7 +127,7 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
           return m.id === editing ? <Editor key={m.id} m={m} place={place} attach={attach} /> : <Label key={m.id} m={m} active={m.id === active} place={place} attach={attach} />;
         })}
       </div>
-      {tool === 'element' && !aim && <Preview />}
+      {tool !== 'select' && !aim && <Preview />}
       <Lasso />
       </div>
 
@@ -208,19 +214,33 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
 
 /** Shows what a click would measure, beside the element under the mouse. */
 function Preview() {
-  const hit = s.useHover((x) => x.hit), settings = s.useStore((x) => x.settings), frame = s.useStore((x) => x.frame);
-  const [found, setFound] = useState<{ hit: Hit; m: Measurement } | null>(null);
+  const hit = s.useHover((x) => x.hit), { settings, frame, tool, picks } = s.useStore();
+  const [found, setFound] = useState<{ tool: string; picks: typeof picks; m: Measurement } | null>(null);
+  const wanted = useRef<Hit | null>(null), running = useRef(false);
   useEffect(() => {
-    if (!hit || (hit.pick.kind !== 'face' && hit.pick.kind !== 'edge')) return;
-    let current = true;
-    // Only where the mouse comes to rest
-    const t = setTimeout(() => preview(hit.pick, frame).then((m) => { if (current) setFound({ hit, m }); }, () => {}), 60);
-    return () => { current = false; clearTimeout(t); };
-  }, [hit, frame]);
-  const v = s.getViewer();
-  if (!v || !hit || found?.hit !== hit) return null;
-  const p = v.project(hit.pick.point);
-  return <div className="preview" style={{ transform: `translate(${p.x + 16}px, ${p.y + 18}px)` }}>{say(found.m.title)}<b>{shownText(found.m, settings, frame)}</b></div>;
+    wanted.current = hit;
+    if (running.current) return;
+    running.current = true;
+    void (async () => {
+      // One question at a time, and always the latest: the mouse is faster than some answers.
+      for (let h = wanted.current; h; h = wanted.current === h ? null : wanted.current) {
+        const x = s.useStore.getState();
+        const m = x.busy ? null : await preview(x.tool, [...x.picks, h.pick], x.frame).catch(() => null);
+        setFound(m && { tool: x.tool, picks: x.picks, m });
+      }
+      running.current = false;
+    })();
+  }, [hit, tool, picks, frame]);
+  const v = s.getViewer(), m = hit && found?.tool === tool && found.picks === picks ? found.m : null;
+  useEffect(() => {
+    if (!m) return v?.showTrial([], []);
+    const { what, lines, guides = [], arc, points } = drawing(m, settings);
+    v?.showTrial([...lines, ...guides, ...(what?.kind === 'line' ? [[what.a, what.b]] : []), ...(arc ? [arcPoints(arc)] : [])], what?.kind === 'round' ? [what.center] : m.tool === 'element' ? [] : points.filter((p) => picks.every((q) => q.point.some((c, i) => Math.abs(c - p[i]) > 1e-4))));
+  }, [m, settings.radius]);
+  useEffect(() => () => s.getViewer()?.showTrial([], []), []);
+  if (!v || !hit || !m) return null;
+  const p = v.project(hit.pick.point), more = detail(m, settings, frame);
+  return <div className="preview" style={{ transform: `translate(${p.x + 16}px, ${p.y + 18}px)` }}>{say(m.variants[m.variant]?.name ?? m.title)}<b>{shownText(m, settings, frame)}</b>{more && <small>{more}</small>}</div>;
 }
 
 function Pointed({ idle, busy }: { idle: string; busy: boolean }) {
@@ -242,23 +262,31 @@ function Editor({ m, attach, place }: { m: Note; attach(e: HTMLElement | null): 
 }
 
 function Label({ m, active, attach, place }: { m: Note; active: boolean; attach(e: HTMLElement | null): void; place(): void }) {
-  const drag = useRef<{ x: number; y: number; o: [number, number]; moved: boolean } | null>(null);
+  const drag = useRef<{ x: number; y: number; o: [number, number]; at?: { x: number; y: number }; moved: boolean } | null>(null);
   useEffect(place);
   const open = () => { if (m.kind === 'measurement') s.activate(m.id); else s.editMemo(m.id); };
   return (
     <button ref={attach} className={`label${active ? ' on' : ''}${m.kind === 'mark' ? ' tag' : m.kind === 'memo' ? ' memo' : ''}`} style={m.color ? { borderColor: m.color } : undefined}
       onContextMenu={(e) => { e.preventDefault(); s.openMenu({ x: e.clientX, y: e.clientY, [m.kind]: m.id }); }}
-      onPointerDown={(e) => { if (e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, o: spots.get(m.id) ?? [0, -20], moved: false }; }}
+      onPointerDown={(e) => { if (e.button !== 0) return; e.currentTarget.setPointerCapture(e.pointerId); drag.current = { x: e.clientX, y: e.clientY, o: spots.get(m.id) ?? [0, -20], at: m.what && texts.get(m.id), moved: false }; }}
       onPointerMove={(e) => {
         const d = drag.current;
         if (!d) return;
         const dx = e.clientX - d.x, dy = e.clientY - d.y;
         d.moved ||= Math.hypot(dx, dy) > 3;
-        if (d.moved) { offsets.set(m.id, [d.o[0] + dx, d.o[1] + dy]); place(); }
+        if (!d.moved) return;
+        const v = s.getViewer();
+        if (m.what && d.at && v) {
+          // The dimension line comes along.
+          const to = placeAt(m.what, v, d.at.x + dx, d.at.y + dy);
+          if (to) places.set(m.id, to);
+          v.touch();
+        } else offsets.set(m.id, [d.o[0] + dx, d.o[1] + dy]);
+        place();
       }}
       onPointerUp={() => { if (drag.current && !drag.current.moved) open(); drag.current = null; }}
       onKeyDown={(e) => { if (e.key === 'Enter') { e.preventDefault(); open(); } }}
-    >{m.text}</button>
+    >{m.text}{m.more && <small>{m.more}</small>}</button>
   );
 }
 
@@ -270,7 +298,8 @@ function lineAt(clientX: number, clientY: number): string | undefined {
   let best: string | undefined, distance = 7;
   for (const m of measurements) {
     if (!isShown(m, active)) continue;
-    const { lines: straight, points, arc } = drawing(m, settings), lines = arc ? [...straight, arcPoints(arc)] : straight;
+    const { lines: straight, points, arc, what } = drawing(m, settings), at = what && placeOf(m.id);
+    const lines: Vec3[][] = [...straight, ...(arc ? [arcPoints(arc)] : []), ...(what && at ? figure(what, at, v.pixelAt(middle(what))).lines : [])];
     for (const line of lines.length ? lines : points.map((p) => [p, p])) {
       const p = line.map((q) => v.project(q));
       for (let i = 0; i + 1 < p.length; i++) {

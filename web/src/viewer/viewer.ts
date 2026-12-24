@@ -7,11 +7,13 @@ import type { Container, Move, NodeRef, Pick, Vec3 } from '../api';
 import { FILE, type Frame } from '../frame';
 import { add, dot, sub } from '../vectors';
 import { CameraRig, lookAlong, VIEWS, type Pose, type StandardView } from './camera';
-import { Dimension, type Arc } from './dimension';
+import { Callout, Dimension, type Arc } from './dimension';
 import { isClear, lookNumber, lookOf, LOOKS, STRUCTURES, type LightId, type RoomId } from '../materials';
 import { Decals, type Decal } from './decals';
 import { enclosed, type Area } from './lasso';
-import { flags, light, overlayMaterial, setReal, shared, surfaceMaterial } from './materials';
+import { flags, light, overlayMaterial, setReal, shared, snapMaterial, surfaceMaterial } from './materials';
+import { placeOf } from '../labels';
+import type { Dimensioned } from '../placing';
 import { keyOf, Model, type DisplayMode, type Leaf } from './model';
 import { matrixOf, NONE, same, turnAbout } from '../placed';
 import { Mover } from './mover';
@@ -22,8 +24,8 @@ import { Picker, type CapHit, type Clip, type Hit, type PickFilter } from './pic
 
 export interface Theme { top: string; bottom: string; edge: string; accent: string; pick: string; measure: string; cap: string; /** Bright in the middle instead of from top to bottom */ radial: boolean }
 
-/** Lines and points belonging to one measurement. The first line, if straight, ends in arrows, except at one of the points. So does the arc. */
-export interface Drawing { id: string; lines: Vec3[][]; points: Vec3[]; guides?: Vec3[][]; arc?: Arc; active: boolean }
+/** Lines and points belonging to one measurement. `what` becomes a dimension with arrows; the arc has some, too. */
+export interface Drawing { id: string; lines: Vec3[][]; points: Vec3[]; guides?: Vec3[][]; arc?: Arc; what?: Dimensioned; active: boolean }
 
 /** How the parts are to appear, by key. */
 export interface Look {
@@ -60,6 +62,8 @@ export interface ViewerEvents {
   pictures(): void;
   /** Called after every rendered frame, e.g. to move labels. */
   frame(): void;
+  /** Called before every frame, to choose places for the texts of dimensions. */
+  arrange(): void;
 }
 
 export class Viewer {
@@ -82,6 +86,11 @@ export class Viewer {
   private readonly picker: Picker;
   private readonly picks = new THREE.Group();
   private readonly hoverGroup = new THREE.Group();
+  /** Points that can be caught, while a tool asks for some */
+  private readonly snaps = new THREE.Group();
+  private snapsStale = true;
+  /** What a click would measure */
+  private readonly trial = new THREE.Group();
   private readonly marks = new THREE.Group();
   private readonly drawings = new THREE.Group();
   private readonly system = new THREE.Group();
@@ -89,7 +98,7 @@ export class Viewer {
   /** Encloses everything drawn, for the depth range. */
   private readonly extent = new THREE.Sphere(new THREE.Vector3(), 50);
   private systemOn = false;
-  private readonly dimensions: Dimension[] = [];
+  private readonly dimensions: (Dimension | Callout)[] = [];
   private readonly capGroup = new THREE.Group();
   private readonly axes: { scene: THREE.Scene; camera: THREE.OrthographicCamera };
   private readonly observer: ResizeObserver;
@@ -130,8 +139,8 @@ export class Viewer {
     this.rig.rotation.copy(VIEWS.iso);
     this.studio = new Studio(this.renderer);
     this.decals = new Decals(() => { this.decals.refresh(this.mode); this.invalidate(); this.events.pictures(); });
-    this.world.add(this.capGroup, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.glow, this.room.mesh);
-    this.overlay.add(this.system, this.walls.handles, this.drawings, this.mover.group);
+    this.world.add(this.capGroup, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow, this.room.mesh);
+    this.overlay.add(this.system, this.walls.handles, this.drawings, this.trial, this.mover.group);
     this.axes = buildAxes();
     this.picker = new Picker(
       () => this.rig.camera, () => ({ width: this.width, height: this.height }), () => this.leaves(),
@@ -179,7 +188,7 @@ export class Viewer {
   }
 
   /** Something in front of the model has changed, not the model itself. */
-  private touch() {
+  touch() {
     this.dirty = true;
   }
 
@@ -257,6 +266,7 @@ export class Viewer {
     this.decals.refresh(mode);
     for (const m of (this.capGroup.children.find((o) => Array.isArray((o as THREE.Mesh).material)) as THREE.Mesh | undefined)?.material as THREE.MeshBasicMaterial[] ?? []) this.capColor(m);
     this.hovered = '';
+    this.snapsStale = true;
     this.lightUp();
     this.showMover();
     if (same) this.touch(); else this.invalidate();
@@ -396,6 +406,7 @@ export class Viewer {
   extentOf = (d: Decal) => (d.pick && this.models.get(d.pick.doc)?.byNode.get(d.pick.node)?.box.getSize(new THREE.Vector3()).length()) || 100;
 
   private updateBounds(live = false) {
+    this.snapsStale = true;
     const box = this.box(this.leaves());
     if (!box.isEmpty()) box.getBoundingSphere(this.sphere);
     if (this.theme) this.buildSystem(box);
@@ -538,6 +549,15 @@ export class Viewer {
     return { x: ((v.x + 1) / 2) * this.width, y: ((1 - v.y) / 2) * this.height, behind: v.z > 1 || v.z < -1 };
   }
 
+  /** Middle of everything shown */
+  get center(): Vec3 { return this.sphere.center.toArray(); }
+  /** Size on the screen */
+  get canvasSize() { return { width: this.width, height: this.height }; }
+  /** Point of a plane at this place of the screen */
+  onPlane(x: number, y: number, on: Vec3, normal: Vec3): Vec3 | null {
+    const n = new THREE.Vector3(...normal).normalize(), ray = this.picker.ray(x, y), d = ray.direction.dot(n);
+    return Math.abs(d) < 1e-3 ? null : ray.at(n.dot(new THREE.Vector3(...on).sub(ray.origin)) / d, new THREE.Vector3()).toArray();
+  }
   /** Size of a pixel at a point of the model */
   pixelAt = (p: Vec3) => this.picker.pixel(new THREE.Vector3(...p));
   /** Direction from a point of the model to the viewer */
@@ -558,12 +578,19 @@ export class Viewer {
 
   render() {
     this.dirty = false;
-    this.rig.update(this.width / this.height, this.room.on ? this.room.extent : this.extent, this.room.on ? 0.02 : undefined);
+    const aspect = this.width / this.height, extent = this.room.on ? this.room.extent : this.extent, closest = this.room.on ? 0.02 : undefined;
+    this.rig.update(aspect, extent, closest);
     const pixel = (p: THREE.Vector3) => this.picker.pixel(p);
     this.walls.scale(pixel);
     const camera = this.rig.camera, ahead = camera.getWorldDirection(new THREE.Vector3()).negate();
     const eye = (p: THREE.Vector3) => (camera instanceof THREE.OrthographicCamera ? ahead : camera.position.clone().sub(p));
+    if (this.dimensions.length) this.events.arrange();
     for (const d of this.dimensions) d.update(pixel, eye);
+    // Texts may have been dragged far away from the model.
+    const all = extent.clone(), p = new THREE.Vector3();
+    for (const d of this.dimensions) if (d instanceof Callout) for (const e of d.ends) all.expandByPoint(p.set(...e));
+    if (all.radius > extent.radius) this.rig.update(aspect, all, closest);
+    this.updateSnaps();
     this.mover.scale(pixel(this.mover.center), eye(this.mover.center));
     for (const o of this.system.children) if (o instanceof THREE.Sprite) o.scale.setScalar(pixel(o.position) * 24);
     if (this.mode === 'real') this.renderReal();
@@ -604,7 +631,7 @@ export class Viewer {
   private steady = false;
 
   private renderReal() {
-    const groups = [this.capGroup, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.glow], seen = groups.map((g) => g.visible);
+    const groups = [this.capGroup, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow], seen = groups.map((g) => g.visible);
     if (this.stale) {
       groups.forEach((g) => { g.visible = false; });
       this.studio.reset();
@@ -617,7 +644,7 @@ export class Viewer {
 
   /** One more drawing for the resting view */
   private improve() {
-    const groups = [this.capGroup, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.glow], seen = groups.map((g) => g.visible);
+    const groups = [this.capGroup, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow], seen = groups.map((g) => g.visible);
     groups.forEach((g) => { g.visible = false; });
     this.studio.refine(this.shot, true);
     groups.forEach((g, i) => { g.visible = seen[i]; });
@@ -627,13 +654,13 @@ export class Viewer {
 
   /** Brings the picture to the screen and adds what is drawn flat: cuts, marks, highlights. */
   private finishReal() {
-    const r = this.renderer, c = this.rig.camera, flat = [this.capGroup, ...(this.show ? [] : [this.marks, this.walls.planes, this.picks, this.hoverGroup, this.glow])];
+    const r = this.renderer, c = this.rig.camera, flat = [this.capGroup, ...(this.show ? [] : [this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow])];
     r.clear();
     this.studio.develop();
     if (!flat.some((g) => g.visible && g.children.length)) return;
     const { mesh } = this.room, room = mesh.visible;
     mesh.visible = false;
-    const models = [...this.models.values()], groups = [this.marks, this.walls.planes, this.picks, this.hoverGroup, this.glow], seen = groups.map((g) => g.visible), cap = this.capGroup.visible;
+    const models = [...this.models.values()], groups = [this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow], seen = groups.map((g) => g.visible), cap = this.capGroup.visible;
     // First the depth of the model alone, then the rest without the model
     models.forEach((m) => m.onlyDepth(true));
     for (const g of [...groups, this.capGroup]) g.visible = false;
@@ -650,7 +677,7 @@ export class Viewer {
   /** Hides what only serves working with the model, and draws at another resolution, until the returned function is called. */
   private stage(ratio: number, drawings: boolean): () => void {
     const old = this.renderer.getPixelRatio();
-    const mover = this.mover.group.visible, groups = [this.walls.planes, this.walls.handles, this.picks, this.hoverGroup, this.glow, this.mover.group, ...(drawings ? [] : [this.drawings])];
+    const mover = this.mover.group.visible, groups = [this.walls.planes, this.walls.handles, this.trial, this.picks, this.hoverGroup, this.snaps, this.glow, this.mover.group, ...(drawings ? [] : [this.drawings])];
     const marks = this.leaves().map((l) => [l, l.mark] as const);
     groups.forEach((g) => { g.visible = false; });
     marks.forEach(([l]) => { l.mark = 0; });
@@ -900,7 +927,10 @@ export class Viewer {
   /** Elements being picked, or, more subtly, those of the active measurement. */
   showPicks(picks: Pick[], strong: boolean) {
     clear(this.picks);
-    for (const p of picks) this.highlight(this.picks, p, this.theme.pick, strong ? 0.6 : 0.32);
+    for (const p of picks) {
+      if (strong && (p.kind === 'point' || p.kind === 'vertex')) this.picks.add(this.dots([p.point], CHOSEN, 10, true));
+      else this.highlight(this.picks, p, this.theme.pick, strong ? 0.6 : 0.32);
+    }
     this.touch();
   }
 
@@ -940,7 +970,7 @@ export class Viewer {
       const l = this.fatLine([pts], color, 4, false);
       if (l) target.add(l);
     } else {
-      target.add(this.dots([p.point], color, 11));
+      target.add(this.dots([p.point], color, target === this.hoverGroup ? 10 : 9, target === this.hoverGroup));
     }
   }
 
@@ -951,22 +981,60 @@ export class Viewer {
     clear(this.drawings);
     for (const d of list) {
       const color = d.active ? this.theme.pick : this.theme.measure, width = d.active ? 2.2 : 1.6;
-      const dimension = (path: [Vec3, Vec3] | Arc, arrows: [boolean, boolean]) => {
-        const o = new Dimension(path, arrows, color, width);
-        this.dimensions.push(o);
-        this.drawings.add(o);
-      };
-      const [first, ...others] = d.lines, straight = first?.length === 2 && first[0].some((v, i) => v !== first[1][i]);
-      const free = (tip: Vec3) => !d.points.some((p) => p.every((v, i) => v === tip[i]));
-      if (straight) dimension([first[0], first[1]], [free(first[0]), free(first[1])]);
-      if (d.arc) dimension(d.arc, [true, true]);
-      const l = this.fatLine(straight ? others : d.lines, color, width, false);
+      const dimension = (o: Dimension | Callout) => { this.dimensions.push(o); this.drawings.add(o); };
+      if (d.what) dimension(new Callout(d.what, () => placeOf(d.id), color, d.active ? 1.8 : 1.3));
+      if (d.arc) dimension(new Dimension(d.arc, color, width));
+      const l = this.fatLine(d.lines, color, width, false);
       if (l) this.drawings.add(l);
       if (d.points.length) this.drawings.add(this.dots(d.points, color, 7));
       const guides = d.guides?.length ? this.fatLine(d.guides, color, 1, false) : null;
       if (guides) this.drawings.add(guides);
     }
     this.touch();
+  }
+
+  /** Line and points under the mouse before the click */
+  showTrial(lines: Vec3[][], points: Vec3[]) {
+    if (!lines.length && !points.length && !this.trial.children.length) return;
+    clear(this.trial);
+    const line = this.fatLine(lines, this.theme.pick, 1.6, false);
+    if (line) this.trial.add(line);
+    if (points.length) this.trial.add(this.dots(points, this.theme.pick, 8));
+    this.touch();
+  }
+
+  /** Whether the points of the model are shown and can be caught */
+  setSnaps(on: boolean) {
+    if (on === this.picker.points) return;
+    this.picker.points = on;
+    this.snapsStale = true;
+    this.touch();
+  }
+
+  private updateSnaps() {
+    if (this.snapsStale) {
+      this.snapsStale = false;
+      clear(this.snaps);
+      if (this.picker.points) for (const uncut of [false, true]) {
+        const leaves = this.leaves().filter((l) => !l.hidden && l.uncut === uncut), total = leaves.reduce((n, l) => n + l.part.snaps.length, 0);
+        if (!total) continue;
+        const o = leaves[0].box.getCenter(new THREE.Vector3()), at = new Float32Array(total), p = new THREE.Vector3(), gaps = new Float32Array(total / 3);
+        let i = 0;
+        for (const { part } of leaves) { gaps.set(part.gaps(), i); i += part.snaps.length / 3; }
+        i = 0;
+        for (const { part: { snaps }, matrix } of leaves) for (let k = 0; k < snaps.length; k += 3, i += 3) p.fromArray(snaps, k).applyMatrix4(matrix).sub(o).toArray(at, i);
+        const points = new THREE.Points(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(at, 3)).setAttribute('gap', new THREE.BufferAttribute(gaps, 1)), snapMaterial(this.theme.pick, uncut));
+        points.position.copy(o);
+        points.frustumCulled = false;
+        points.renderOrder = 6;
+        this.snaps.add(points);
+      }
+    }
+    const c = this.rig.camera, ratio = this.renderer.getPixelRatio();
+    for (const { material: { uniforms: u } } of this.snaps.children as THREE.Points<THREE.BufferGeometry, THREE.ShaderMaterial>[]) {
+      u.uSize.value = Math.round(4.2 * ratio);
+      u.uNear.value = 3 * (c instanceof THREE.OrthographicCamera ? this.picker.pixel(this.sphere.center) : (2 * Math.tan(THREE.MathUtils.degToRad(c.fov / 2))) / this.height);
+    }
   }
 
   private fatLine(lines: Vec3[][], color: string, width: number, depth: boolean): LineSegments2 | null {
@@ -984,10 +1052,10 @@ export class Viewer {
     return out;
   }
 
-  private dots(points: Vec3[], color: string, size: number): THREE.Points {
+  private dots(points: Vec3[], color: string, size: number, square = false): THREE.Points {
     const o = points[0];
     const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(points.flatMap((p) => p.map((v, k) => v - o[k])), 3));
-    const p = new THREE.Points(g, new THREE.PointsMaterial({ color: new THREE.Color(color).convertLinearToSRGB(), size, sizeAttenuation: false, depthTest: false, map: disc(), transparent: true }));
+    const p = new THREE.Points(g, new THREE.PointsMaterial({ color: new THREE.Color(color).convertLinearToSRGB(), size, sizeAttenuation: false, depthTest: false, map: square ? tile() : disc(), transparent: true }));
     p.position.set(...o);
     p.frustumCulled = false;
     p.renderOrder = 11;
@@ -1273,6 +1341,23 @@ function clear(g: THREE.Group, keep = false) {
     if (!(o instanceof THREE.Sprite) && !keep) o.geometry?.dispose();
     for (const m of [o.material].flat()) m?.dispose();
   }
+}
+
+/** Points already chosen, while others are still missing */
+const CHOSEN = '#25a244';
+
+let tileTexture: THREE.Texture | null = null;
+/** Square with a dark border */
+function tile(): THREE.Texture {
+  if (tileTexture) return tileTexture;
+  const c = document.createElement('canvas');
+  c.width = c.height = 32;
+  const x = c.getContext('2d')!;
+  x.fillStyle = '#111';
+  x.fillRect(0, 0, 32, 32);
+  x.fillStyle = '#fff';
+  x.fillRect(5, 5, 22, 22);
+  return (tileTexture = new THREE.CanvasTexture(c));
 }
 
 let discTexture: THREE.Texture | null = null;

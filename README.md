@@ -21,7 +21,7 @@ The interface is available in English and German. **Open demo model** on the sta
 
 ## Features
 
-- **Measure:** holes, lengths, distances, angles, wall thickness between two faces, overall size, volume, surface area, centre of mass and mass; measurements can be given names
+- **Measure:** holes, lengths, distances, angles, wall thickness between two faces, overall size, volume, surface area, centre of mass and mass; corner points to catch, live values under the mouse, dimensions that follow their label; measurements can be given names
 - **Coordinate systems:** set your own from plane, line and point (3-2-1), three planes, two lines, points or holes; all coordinates follow
 - **Centre finder:** shows the middle of a part, its centre of mass and the centre of a hole
 - **View:** sections, hiding parts, aligning the view to a face or edge

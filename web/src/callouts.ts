@@ -2,17 +2,20 @@
 // arrows on the screen, in photos and in videos.
 
 import type { Pick, Vec3 } from './api';
-import { offsets } from './labels';
-import { drawing, labelText, type Measurement } from './measure';
+import { chosen, offsets, places } from './labels';
+import { detail, drawing, labelText, type Measurement } from './measure';
+import { choices, figure, fits, middle, placeAt, type Dimensioned, type Place } from './placing';
 import type { useStore } from './state';
 import { keyOf } from './viewer/model';
 import type { Viewer } from './viewer/viewer';
 
 type State = ReturnType<typeof useStore.getState>;
 export interface Note {
-  id: string; kind: 'measurement' | 'mark' | 'memo'; anchor: Vec3; text: string; pick?: Pick; color?: string; empty?: string;
-  /** Line the text is to stand beside, or centre it is to stand away from */
-  beside?: [Vec3, Vec3]; from?: Vec3;
+  id: string; kind: 'measurement' | 'mark' | 'memo'; anchor: Vec3; text: string; /** Second, smaller line */ more?: string; pick?: Pick; color?: string; empty?: string;
+  /** Its text stands on this dimension line. */
+  what?: Dimensioned;
+  /** Centre the text is to stand away from */
+  from?: Vec3;
   /** Marks and notes: the direction their arrow comes from */
   side?: Vec3;
 }
@@ -24,8 +27,8 @@ export function notes({ measurements, marks, memos, editing, tags, active, setti
   const byId = new Map(tags.map((t) => [t.id, t]));
   return [
     ...measurements.filter((m) => isShown(m, active)).map((m) => {
-      const { anchor, arc, lines: [first] } = drawing(m, settings);
-      return { id: m.id, kind: 'measurement' as const, anchor, text: labelText(m, settings, frame), from: arc?.center, beside: first?.length === 2 ? first as [Vec3, Vec3] : undefined };
+      const { anchor, arc, what } = drawing(m, settings);
+      return { id: m.id, kind: 'measurement' as const, anchor, text: labelText(m, settings, frame), more: detail(m, settings, frame), from: arc?.center, what };
     }),
     ...marks.flatMap((m): Note[] => {
       const t = byId.get(m.tag), own = m.text ?? '';
@@ -36,20 +39,12 @@ export function notes({ measurements, marks, memos, editing, tags, active, setti
   ];
 }
 
-/** Offset that keeps a text clear of its dimension line or arc. */
+/** Offset that keeps a text clear of its arc. */
 function clear(v: Viewer, m: Note, p: { x: number; y: number }, half: number): [number, number] | null {
-  let x: number, y: number;
-  if (m.from) {
-    const c = v.project(m.from);
-    [x, y] = [p.x - c.x, p.y - c.y];
-  } else if (m.beside) {
-    const [a, b] = m.beside.map((q) => v.project(q));
-    [x, y] = [b.y - a.y, a.x - b.x];
-    if (y > 0) [x, y] = [-x, -y]; // above
-  } else return null;
-  const l = Math.hypot(x, y);
+  if (!m.from) return null;
+  const c = v.project(m.from), l = Math.hypot(p.x - c.x, p.y - c.y);
   if (l < 1) return null;
-  [x, y] = [x / l, y / l];
+  const [x, y] = [(p.x - c.x) / l, (p.y - c.y) / l];
   const d = half * Math.abs(x) + 12 * Math.abs(y) + 9;
   return [x * d, y * d];
 }
@@ -75,20 +70,51 @@ const TRIES: [number, number][] = [[0, -20], [0, 20], [0, -46], [0, 46], [70, -2
 /** `x`, `y` point of the model; `dx`, `dy` from there to the text; `off`: not to be seen; `back`: on the far side of the model */
 export interface Spot { note: Note; x: number; y: number; dx: number; dy: number; off: boolean; back: boolean }
 
+/** Half the width and height of a text */
+const sizeOf = (m: Note): [number, number] => [Math.max(m.text.length * 4, (m.more?.length ?? 0) * 3.3) + 10, m.more ? 20 : 12];
+
+/** Place of a text on its dimension line. A place once chosen is kept as long as it is good, so that the text turns with the part. */
+function settled(v: Viewer, note: Note, what: Dimensioned, [w, h]: [number, number], free: (at: Vec3) => boolean): Place {
+  const old = offsets.get(note.id);
+  if (old) {
+    // From the time when texts stood anywhere beside their lines
+    const p = v.project(note.anchor), place = placeAt(what, v, p.x + old[0], p.y + old[1]);
+    offsets.delete(note.id);
+    if (place) places.set(note.id, place);
+  }
+  const mine = places.get(note.id);
+  if (mine) return mine;
+  const k = v.pixelAt(middle(what)), at = (p: Place) => figure(what, p, k).at, of = JSON.stringify(what), last = chosen.get(note.id);
+  if (last && last.of === of && fits(what, last.place, v, w, h) && free(at(last.place))) return last.place;
+  const all = choices(what, v, w, h), { width, height } = v.canvasSize;
+  const seen = (p: Place) => { const q = v.project(at(p)); return q.x > w && q.x < width - w && q.y > h && q.y < height - h; };
+  const place = all.find((p) => free(at(p)) && seen(p)) ?? all.find((p) => free(at(p))) ?? all[0];
+  chosen.set(note.id, { place, of });
+  return place;
+}
+
 /** Places all texts for the current view so that they avoid each other. `kept` remembers the places so that they do not jump in a video. */
 export function layout(v: Viewer, state: State, kept?: Map<string, number>): Spot[] {
-  const taken: [number, number, number][] = [];
-  // The active label chooses its place first, then the others in order.
-  return notes(state).sort((a, b) => Number(b.id === state.active) - Number(a.id === state.active)).map((note) => {
-    const p = v.project(note.anchor), half = note.id === state.editing ? 110 : note.text.length * 4 + 10;
+  const taken: [number, number, number, number][] = [];
+  // Texts the user has placed stay where they are, then the active one chooses, then the others in order.
+  const rank = (n: Note) => (places.has(n.id) || offsets.has(n.id) ? 2 : 0) + Number(n.id === state.active);
+  return notes(state).sort((a, b) => rank(b) - rank(a)).map((note) => {
+    const p = v.project(note.anchor), [long, high] = sizeOf(note), half = note.id === state.editing ? 110 : long;
+    const clearOf = (x: number, y: number) => taken.every(([tx, ty, tw, th]) => Math.abs(tx - x) > tw + half || Math.abs(ty - y) > th + high);
+    if (note.what) {
+      const place = settled(v, note, note.what, [half, high], (at) => { const q = v.project(at); return clearOf(q.x, q.y); });
+      const q = v.project(figure(note.what, place, v.pixelAt(middle(note.what))).at);
+      taken.push([q.x, q.y, half, high]);
+      return { note, x: q.x, y: q.y, dx: 0, dy: 0, off: q.behind, back: false };
+    }
     // Tags and notes vanish with the part of the model a section takes away.
     const off = p.behind || (!!note.pick && v.cutAway(note.pick));
-    const free = ([dx, dy]: [number, number]) => taken.every(([tx, ty, th]) => Math.abs(tx - p.x - dx) > th + half || Math.abs(ty - p.y - dy) > 25);
+    const free = ([dx, dy]: [number, number]) => clearOf(p.x + dx, p.y + dy);
     const own = clear(v, note, p, half), tries = note.side ? [...outside(v, note, p, half), ...TRIES] : own ? [own, [-own[0], -own[1]] as [number, number], ...TRIES] : TRIES;
-    const last = kept?.get(note.id), chosen = last !== undefined && tries[last] && free(tries[last]) ? last : Math.max(0, tries.findIndex(free));
-    kept?.set(note.id, chosen);
-    const [dx, dy] = offsets.get(note.id) ?? tries[chosen];
-    if (!off) taken.push([p.x + dx, p.y + dy, half]);
+    const last = kept?.get(note.id), first = last !== undefined && tries[last] && free(tries[last]) ? last : Math.max(0, tries.findIndex(free));
+    kept?.set(note.id, first);
+    const [dx, dy] = offsets.get(note.id) ?? tries[first];
+    if (!off) taken.push([p.x + dx, p.y + dy, half, high]);
     return { note, x: p.x, y: p.y, dx, dy, off, back: !!note.side && v.toEye(note.anchor).reduce((a, e, i) => a + e * note.side![i], 0) < -0.02 };
   });
 }
@@ -106,8 +132,11 @@ export function paintNotes(ctx: CanvasRenderingContext2D, k: number, v: Viewer, 
   const spots = layout(v, state, kept);
   for (const texts of [false, true]) for (const { note: m, x: px, y: py, dx, dy, off, back } of spots) {
     if (off || !m.text) continue;
-    ctx.font = `600 ${12.5 * k}px ${m.kind === 'measurement' ? '"Cascadia Mono", Consolas, monospace' : '"Segoe UI", system-ui, sans-serif'}`;
-    const w = ctx.measureText(m.text).width + 14 * k, h = 22 * k, { width, height } = ctx.canvas;
+    const font = (small: boolean) => { ctx.font = `${small ? 500 : 600} ${(small ? 10.5 : 12.5) * k}px ${m.kind === 'measurement' ? '"Cascadia Mono", Consolas, monospace' : '"Segoe UI", system-ui, sans-serif'}`; };
+    font(true);
+    const second = m.more ? ctx.measureText(m.more).width : 0;
+    font(false);
+    const w = Math.max(ctx.measureText(m.text).width, second) + 14 * k, h = (m.more ? 36 : 22) * k, { width, height } = ctx.canvas;
     // Texts of points in the picture stay inside it.
     const inside = (at: number, half: number, from: number, all: number) => (from > 0 && from < all ? Math.min(Math.max(at, half + 2 * k), all - half - 2 * k) : at);
     const x = inside((px + dx) * k, w / 2, px * k, width), y = inside((py + dy) * k, h / 2, py * k, height);
@@ -123,7 +152,11 @@ export function paintNotes(ctx: CanvasRenderingContext2D, k: number, v: Viewer, 
       ctx.fill();
       ctx.stroke();
       ctx.fillStyle = css.getPropertyValue('--text');
-      ctx.fillText(m.text, x, y);
+      ctx.fillText(m.text, x, m.more ? y - 6.5 * k : y);
+      if (m.more) {
+        font(true);
+        ctx.fillText(m.more, x, y + 8.5 * k);
+      }
       continue;
     }
     ctx.beginPath();

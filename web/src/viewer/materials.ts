@@ -495,6 +495,27 @@ export function edgeMaterial(stateTexture: THREE.Texture | null, opacity = 1): T
   });
 }
 
+/** Small squares for the points that can be caught, a few pixels in front of the edges they lie on. They appear once there is room around them. */
+export function snapMaterial(color: string, uncut: boolean): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...shared, uColor: { value: new THREE.Color(color).convertLinearToSRGB() }, uSize: { value: 3 }, uNear: { value: 0 }, vFree: { value: uncut ? 1 : 0 } },
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      uniform float uSize, uNear; attribute float gap; varying vec3 vWorld;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0), v = viewMatrix * w;
+        vWorld = w.xyz;
+        if (isOrthographic) v.z += uNear; else v.xyz *= 1.0 - uNear;
+        gl_Position = projectionMatrix * v;
+        gl_PointSize = uSize;
+        if (gap > 0.0 && gap * 3.0 < 11.0 * uNear * (isOrthographic ? 1.0 : -v.z)) gl_Position = vec4(2.0, 2.0, 2.0, 1.0);
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec4 uPlane; uniform float uClip, vFree; uniform vec3 uColor; varying vec3 vWorld;
+      void main() { ${clip} gl_FragColor = vec4(uColor, 1.0); }`,
+  });
+}
+
 /** Flat translucent overlay for picked faces. */
 export function overlayMaterial(color: string, opacity: number, uncut = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({

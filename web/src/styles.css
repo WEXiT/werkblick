@@ -160,10 +160,11 @@ summary { cursor: pointer; color: var(--soft); font-size: 13px; }
 .lasso .dash { stroke: #fff; stroke-dasharray: 5 5; }
 .lasso circle { fill: #fff; stroke: #000; }
 .labels { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
-.label { position: absolute; left: 0; top: 0; pointer-events: auto; background: var(--label); border-color: var(--measure); padding: 1px 7px; font-weight: 600; font-size: 13px; white-space: pre; cursor: grab; touch-action: none; font-family: var(--mono); }
+.label { position: absolute; left: 0; top: 0; pointer-events: auto; background: var(--label); border-color: var(--measure); padding: 1px 7px; font-weight: 600; font-size: 13px; white-space: pre; display: grid; gap: 0; justify-items: center; cursor: grab; touch-action: none; font-family: var(--mono); }
+.label small { font: 500 10.5px/12px var(--mono); padding-bottom: 2px; opacity: 0.85; }
 .label:hover:not(:disabled) { background: var(--label); }
 .label.on { border-color: var(--pick); box-shadow: 0 0 0 1px var(--pick); z-index: 1; }
-.hint { position: absolute; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 20px); padding: 5px 6px 5px 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; box-shadow: 0 3px 12px rgb(0 0 0 / 0.14); }
+.hint { position: absolute; z-index: 2; top: 10px; left: 50%; transform: translateX(-50%); display: flex; align-items: center; gap: 10px; max-width: calc(100% - 20px); padding: 5px 6px 5px 13px; background: var(--panel); border: 1px solid var(--line); border-radius: 2px; box-shadow: 0 3px 12px rgb(0 0 0 / 0.14); }
 .hint strong { font-weight: 600; white-space: nowrap; }
 .segments { display: flex; }
 .segments button { padding: 3px 8px; font-size: 13px; }
@@ -180,6 +181,7 @@ summary { cursor: pointer; color: var(--soft); font-size: 13px; }
 .start svg.lucide { width: 28px; height: 28px; color: var(--accent); margin-bottom: 4px; }
 .preview { position: absolute; left: 0; top: 0; pointer-events: none; z-index: 3; display: grid; padding: 4px 10px 5px; background: var(--panel); border: 1px solid var(--accent); border-radius: 2px; box-shadow: 0 3px 12px rgb(0 0 0 / 0.2); font-size: 12px; color: var(--soft); white-space: nowrap; }
 .preview b { font: 600 17px var(--mono); color: var(--text); }
+.preview small { font: 500 12px var(--mono); }
 .step { color: var(--accent); font-weight: 600; white-space: nowrap; }
 .empty h1 { font-size: 24px; font-weight: 600; margin: 0; text-wrap: balance; }
 .empty .mark { margin-bottom: 22px; }

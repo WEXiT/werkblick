@@ -171,6 +171,7 @@ function sync() {
   viewer.tracing = !lassoing(s) ? 0 : s.lasso.length ? 2 : 1;
   viewer.filter = s.aim ? AIMS[s.aim].filter : s.filter;
   viewer.wallsMovable = !s.aim;
+  viewer.setSnaps(!s.aim && !s.showing && ['auto', 'point'].includes(s.filter) && (['distance', 'angle3', 'circle3', 'point'].includes(s.tool) || (s.tool === 'frame' && nextStep(s).want !== 'part')));
   viewer.setPerspective(s.settings.perspective);
   viewer.setSystem(s.settings.system, s.frame);
   if (!s.shift) viewer.place(s.moves);

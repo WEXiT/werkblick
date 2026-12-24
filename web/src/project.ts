@@ -3,7 +3,7 @@
 
 import * as THREE from 'three';
 import { api, host } from '#backend';
-import { offsets } from './labels';
+import { forgetPlaces, offsets, places } from './labels';
 import { dyed } from './materials';
 import * as s from './state';
 import type { Tag } from './tags';
@@ -43,7 +43,7 @@ export async function saveProject() {
   const json = JSON.stringify({
     format: 'Werkblick', version: x.frame !== FILE || x.measurements.some((m) => m.tool === 'center') ? VERSION : [...x.moves.values()].some((m) => m.length > 3) ? 2 : 1, saved: new Date().toISOString(), files: files.map(({ data: _, ...f }) => f),
     state: { ...pick(x, STATE), decals: x.decals.filter((d) => d.pick) }, tags: x.tags.filter((t) => x.marks.some((m) => m.tag === t.id)),
-    views: x.views.map((v) => ({ ...v, pose: flat(v.pose) })), pose: flat(viewer.pose()), offsets: [...offsets], settings: pick(x.settings, SETTINGS), dyes: true,
+    views: x.views.map((v) => ({ ...v, pose: flat(v.pose) })), pose: flat(viewer.pose()), offsets: [...offsets], places: [...places], settings: pick(x.settings, SETTINGS), dyes: true,
   }, pack);
   const blob = await zip([{ name: 'werkblick.json', data: new TextEncoder().encode(json) }, ...files.map((f) => ({ name: f.path, data: f.data }))]);
   const name = `${x.docs[0].scene.name.replace(/\.[^.]*$/, '')}.wkk`;
@@ -97,13 +97,14 @@ export async function openProject(file: File): Promise<boolean> {
       mine.push({ ...t, id });
     }
   }
-  offsets.clear();
+  forgetPlaces();
   for (const [k, v] of data.offsets) offsets.set(k, v);
+  for (const [k, v] of data.places ?? []) places.set(k, v);
   s.restore({ ...work, tags: mine, views: data.views.map((v: { pose: Parameters<typeof pose>[0] }) => ({ ...v, pose: pose(v.pose) })), staging: work.decals.length > 0 || work.materials.size > 0 }, { grain: 1, room: 'none', base: 0, technical: data.settings.mode !== 'real' && work.materials.size > 0, ...data.settings });
   viewer.goTo(pose(data.pose));
   // Files from the time before there were two languages contain German labels only. Up to version
   // 1.1 the user's names took the place of the title, which is always in two languages by itself.
-  const old = work.measurements.filter((m) => (typeof m.title === 'string' && !m.name) || m.variants.some((v) => typeof v.name === 'string') || m.rows.some((r) => typeof r.label === 'string' && /[a-z]/i.test(r.label.slice(1))));
+  const old = work.measurements.filter((m) => (typeof m.title === 'string' && !m.name) || (m.round && m.round.axis === undefined) || m.variants.some((v) => typeof v.name === 'string') || m.rows.some((r) => typeof r.label === 'string' && /[a-z]/i.test(r.label.slice(1))));
   if (old.length) await s.remeasure(old.map((m) => m.id));
   return true;
 }
