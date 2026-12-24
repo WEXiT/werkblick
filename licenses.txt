@@ -1,7 +1,7 @@
-Werkblick verwendet folgende freie Bibliotheken.
-Open CASCADE Technology 8.0.2 (LGPL-2.1 mit Ausnahme) ist unverändert in werkblick-cad.wasm enthalten;
-Quelltext: https://github.com/Open-Cascade-SAS/OCCT/releases/tag/V8_0_2
-Die Laufzeit von Emscripten 7.0.5 (MIT) mit musl (MIT) und libc++ (Apache-2.0 mit LLVM-Ausnahme) ist ebenfalls enthalten.
+Werkblick uses the following free libraries.
+Open CASCADE Technology 8.0.2 (LGPL-2.1 with exception) is contained unmodified in werkblick-cad.wasm;
+Source code: https://github.com/Open-Cascade-SAS/OCCT/releases/tag/V8_0_2
+The runtime of Emscripten 7.0.5 (MIT) with musl (MIT) and libc++ (Apache-2.0 with LLVM exception) is contained as well.
 
 ==============================================================================
 Open CASCADE, Ausnahme
