@@ -8,9 +8,11 @@ import { back, isNone, moved, NONE, same, swung, then, tidy, turnAbout } from '.
 import { FONTS } from './viewer/decals';
 import { build, buildOnPart, feature, FILE, FILTER, METHODS, type Feature, type Frame, type MethodId } from './frame';
 import { loadTags, PALETTE, storeTags, translated, type Mark, type Tag } from './tags';
-import { forget, measure, repeat, sum, TOOLS, withVariant, type Measurement, type Tool } from './measure';
-import { paintNotes } from './callouts';
-import { makeVideo, type VideoOptions } from './record';
+import { buildSteps, share, type How, type Ref, type RefKind } from './build';
+import { clicks, endOf, forget, measure, repeat, sum, TOOLS, withVariant, type Measurement, type Tool } from './measure';
+import { paintNotes, show } from './callouts';
+import { makeVideo, type Film, type VideoOptions } from './record';
+import { part, stops, tourAt, tourLength, type TourOptions } from './tour';
 import { keyOf, Model, type DisplayMode, type Leaf } from './viewer/model';
 import type { Decal } from './viewer/decals';
 import { sift, split, subtract, type Area } from './viewer/lasso';
@@ -18,17 +20,19 @@ import type { Hit, PickFilter } from './viewer/picking';
 import type { Pose } from './viewer/camera';
 import type { Viewer } from './viewer/viewer';
 import type { Wall, WallEvent } from './viewer/walls';
+import { heart } from './vectors';
 import { alike, locale, setLanguage, tr, type Language, type Text } from './i18n';
 import { told } from './told';
 
 export interface DocEntry { id: string; scene: Scene }
-export interface Settings { language: Language; theme: 'system' | 'light' | 'dark'; inch: boolean; decimals: number; radius: boolean; perspective: boolean; mode: DisplayMode; density: number; system: boolean; white: boolean; photoClear: boolean; photoLabels: boolean; video: VideoOptions; saveAs: string; light: LightId; turn: number; grain: number; /** Room around the part, the side it stands on */ room: RoomId; base: number; brand: Brand; /** The user wants the technical view: nothing changes that by itself. */ technical: boolean; speed: number; sheet: Sheet }
+export interface Settings { language: Language; theme: 'system' | 'light' | 'dark'; inch: boolean; decimals: number; radius: boolean; perspective: boolean; mode: DisplayMode; density: number; system: boolean; white: boolean; photoClear: boolean; photoLabels: boolean; video: VideoOptions; tour: TourOptions; saveAs: string; light: LightId; turn: number; grain: number; /** Room around the part, the side it stands on */ room: RoomId; base: number; brand: Brand; /** The user wants the technical view: nothing changes that by itself. */ technical: boolean; speed: number; sheet: Sheet }
 /** Data sheet: what stays the same from part to part */
 export interface Sheet { company: string; logo: string; views: boolean; measures: boolean }
-export interface Section { on: boolean; base: Vec3; tiltA: number; tiltB: number; offset: number; flipped: boolean; walls: boolean; only: boolean; area: number | null }
+export interface Section { on: boolean; base: Vec3; tiltA: number; tiltB: number; offset: number; flipped: boolean; walls: boolean; only: boolean; area: number | null; /** Hatched cut surface, unless switched off */ hatch?: boolean; /** What has been cut away stays visible, clear as glass. */ rest?: boolean }
 /** A single click in the model that places the section or turns the view. */
-export type Aim = 'section-face' | 'section-edge' | 'view-face' | 'view-x' | 'view-y';
+export type Aim = 'section-point' | 'section-face' | 'section-edge' | 'view-face' | 'view-x' | 'view-y';
 export const AIMS: Record<Aim, { hint: Text; filter: PickFilter }> = {
+  'section-point': { hint: ['Click a hole, a corner or a place to cut through', 'Loch, Ecke oder Stelle anklicken, durch die geschnitten wird'], filter: 'auto' },
   'section-face': { hint: ['Choose the face the section is to be parallel to', 'Fläche wählen, zu der der Schnitt parallel liegt'], filter: 'face' },
   'section-edge': { hint: ['Choose the edge the section is to cut at right angles', 'Kante wählen, die der Schnitt senkrecht durchtrennt'], filter: 'edge' },
   'view-face': { hint: ['Choose the face you want to look straight at', 'Fläche wählen, auf die du gerade schauen willst'], filter: 'face' },
@@ -36,7 +40,7 @@ export const AIMS: Record<Aim, { hint: Text; filter: PickFilter }> = {
   'view-y': { hint: ['Choose the edge that is to be vertical', 'Kante wählen, die senkrecht stehen soll'], filter: 'edge' },
 };
 /** The user's own text at a point of the model. */
-export interface Memo { id: string; pick: Pick; text: string; /** Where it was written from */ side?: Vec3 }
+export interface Memo { id: string; pick: Pick; text: string; /** Where it was written from */ side?: Vec3; /** See `Measurement` */ seen?: number[] }
 /** What the view showed when it was saved. */
 export interface SavedView {
   id: string; name: string; pose: Pose; hidden: ReadonlySet<string>; ghost: ReadonlySet<string>; uncut: ReadonlySet<string>; section: Section; mode: DisplayMode;
@@ -46,7 +50,7 @@ export interface MenuState { x: number; y: number; measurement?: string; mark?: 
 export interface Toast { id: number; text: string; kind: 'error' | 'info' }
 
 const STORAGE = 'werkblick.settings';
-const defaults: Settings = { language: 'en', theme: 'system', inch: false, decimals: 2, radius: false, perspective: false, mode: 'edges', density: 0, system: false, white: false, photoClear: true, photoLabels: true, video: { format: 'wide', quality: 'normal', seconds: 8 }, saveAs: 'step', light: 'studio', turn: 0, grain: 1, room: 'none', base: 0, brand: NO_BRAND, technical: false, speed: 24, sheet: { company: '', logo: '', views: true, measures: true } };
+const defaults: Settings = { language: 'en', theme: 'system', inch: false, decimals: 2, radius: false, perspective: false, mode: 'edges', density: 0, system: false, white: false, photoClear: true, photoLabels: true, video: { format: 'wide', quality: 'normal', seconds: 8 }, tour: { measurements: true, marks: true, memos: true, each: 2, keep: true, camera: 'still' }, saveAs: 'step', light: 'studio', turn: 0, grain: 1, room: 'none', base: 0, brand: NO_BRAND, technical: false, speed: 24, sheet: { company: '', logo: '', views: true, measures: true } };
 function stored(): Settings {
   try {
     const s: Settings = { ...defaults, ...JSON.parse(localStorage.getItem(STORAGE) ?? '{}') };
@@ -114,6 +118,9 @@ interface State {
   filter: PickFilter;
   picks: Pick[];
   sumItems: { pick: Pick; entity: Entity }[];
+  /** What a dimension is built between, and its first end once that has been clicked */
+  how: How;
+  built: Ref | null;
   busy: boolean;
   measurements: Measurement[];
   active: string | null;
@@ -125,11 +132,15 @@ interface State {
   canSave: boolean;
   /** Progress of the video being made */
   recording: number | null;
+  filming: 'turn' | 'tour';
   menu: MenuState | null;
   canUndo: boolean;
 }
 type Pick2<T, K extends keyof T> = { [P in K]: T[P] };
 
+const START: Section = { on: false, base: [1, 0, 0], tiltA: 0, tiltB: 0, offset: 0, flipped: false, walls: true, only: false, area: null };
+/** The section has been somewhere in this model before. */
+let placed = false;
 const settings = stored();
 setLanguage(settings.language);
 
@@ -140,10 +151,10 @@ export const useStore = create<State>()(() => ({
   moves: new Map(), shift: null, whole: false, turning: false, outdated: new Set<string>(),
   decals: [], decal: null, staging: false, showing: false,
   ...loadTags(), marks: [], memos: [], editing: null, views: [], aim: null,
-  tool: 'select', filter: 'auto', picks: [], sumItems: [], busy: false,
+  tool: 'select', filter: 'auto', picks: [], sumItems: [], how: ['center', 'face'], built: null, busy: false,
   measurements: [], active: null,
-  section: { on: false, base: [1, 0, 0], tiltA: 0, tiltB: 0, offset: 0, flipped: false, walls: true, only: false, area: null },
-  settings, properties: null, toasts: [], offline: false, canSave: false, recording: null, menu: null, canUndo: false,
+  section: START,
+  settings, properties: null, toasts: [], offline: false, canSave: false, recording: null, filming: 'turn', menu: null, canUndo: false,
 }));
 
 const { getState: get, setState: set } = useStore;
@@ -171,7 +182,7 @@ function sync() {
   viewer.tracing = !lassoing(s) ? 0 : s.lasso.length ? 2 : 1;
   viewer.filter = s.aim ? AIMS[s.aim].filter : s.filter;
   viewer.wallsMovable = !s.aim;
-  viewer.setSnaps(!s.aim && !s.showing && ['auto', 'point'].includes(s.filter) && (['distance', 'angle3', 'circle3', 'point'].includes(s.tool) || (s.tool === 'frame' && nextStep(s).want !== 'part')));
+  viewer.setSnaps(!s.aim && !s.showing && ['auto', 'point'].includes(s.filter) && ((s.tool === 'build' && s.filter === 'point') || ['distance', 'angle3', 'circle3', 'point'].includes(s.tool) || (s.tool === 'frame' && nextStep(s).want !== 'part')));
   viewer.setPerspective(s.settings.perspective);
   viewer.setSystem(s.settings.system, s.frame);
   if (!s.shift) viewer.place(s.moves);
@@ -228,6 +239,7 @@ const fail = (e: unknown) => toast(e instanceof Error ? e.message : String(e), '
 /** Takes over the work from a Werkblick file. */
 export function restore(data: Partial<State>, settings: Partial<Settings>) {
   restoring = true;
+  if (data.section?.on) placed = true;
   set({ ...data, shift: null, outdated: new Set(), active: null, decal: null, tool: 'select', picks: [], selected: new Set(), properties: null });
   restoring = false;
   past.length = 0;
@@ -278,13 +290,12 @@ export async function openFiles(files: File[]) {
 export const save = (blob: Blob, name: string) => host.save(blob, name).catch(fail);
 
 let abort: AbortController | null = null;
-export async function recordVideo() {
+async function record(filming: 'turn' | 'tour', film: (v: Viewer) => Film) {
   if (!viewer || abort) return;
   abort = new AbortController();
-  set({ recording: 0, menu: null });
+  set({ recording: 0, filming, menu: null });
   try {
-    const kept = new Map<string, number>();
-    const { blob, name } = await makeVideo(viewer, get().settings.video, get().settings.brand, (ctx, scale) => paintNotes(ctx, scale, viewer!, get(), kept), (recording) => set({ recording }), abort.signal);
+    const { blob, name } = await makeVideo(get().settings.video, get().settings.brand, film(viewer), (recording) => set({ recording }), abort.signal);
     await save(blob, name);
     toast(tr(`Video saved (${(blob.size / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB).`, `Video gespeichert (${(blob.size / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 })} MB).`));
   } catch (e) {
@@ -294,6 +305,34 @@ export async function recordVideo() {
     set({ recording: null });
   }
 }
+
+/** The part turns once. */
+export const recordVideo = () => record('turn', (v) => {
+  const { seconds, notes = false, start } = get().settings.video, kept = new Map<string, number>();
+  return { seconds, name: tr('360-degrees', '360-Grad'), open: (width, height, scale) => {
+    const table = v.turntable(width, height, scale, { drawings: notes, whole: start === 'whole' });
+    return { end: table.end, frame: (t, ctx) => { table.frame(t / seconds, ctx); if (notes) paintNotes(ctx, scale, v, get(), kept); return true; } };
+  } };
+});
+
+/** Measurements, marks and notes appear one after another. */
+export const recordTour = () => record('tour', (v) => {
+  const state = get(), o = state.settings.tour, all = stops(state, o), seconds = tourLength(all.length, o), kept = new Map<string, number>();
+  return { seconds, name: tr('Measurements', 'Messvideo'), open: (width, height, scale) => {
+    let last = '';
+    const table = v.tour(width, height, scale, all, o.camera === 'follow');
+    return { end: table.end, frame: (t, ctx) => {
+      const { way, shown } = tourAt(t, all.length, o), end = shown === all.length && t > seconds - 1.8, now = part(state, all, shown, o, end), lit = end || !shown ? null : all[shown - 1].id;
+      const at = o.camera === 'turn' ? Math.max(1e-9, t / seconds) : o.camera === 'follow' ? way : 0, seen = `${shown} ${end}`;
+      if (last === `${seen} ${at}`) return false; // the same picture again
+      if (!last.startsWith(`${seen} `)) show(v, now, lit);
+      last = `${seen} ${at}`;
+      table.frame(at, ctx);
+      paintNotes(ctx, scale, v, now, kept, lit);
+      return true;
+    } };
+  } };
+});
 export const stopVideo = () => abort?.abort();
 
 export async function followJob(id: string) {
@@ -391,7 +430,8 @@ export function closeDoc(id: string) {
     set({ views: [], staging: false, decals: [], frame: FILE, home: false });
     if (own) setSettings(own);
     own = null;
-    setSection({ on: false });
+    setSection(START);
+    placed = false;
   }
   past.length = 0;
   set({ canUndo: false });
@@ -631,7 +671,7 @@ export async function remeasure(ids: string[]) {
   restoring = true;
   set((s) => ({ outdated: new Set(), measurements: s.measurements.flatMap((m) => {
     const n = found.get(m.id);
-    return n === undefined ? [m] : n ? [{ ...n, id: m.id, name: m.name ?? (typeof m.title === 'string' && !alike(n.title, m.title) ? m.title : undefined), hidden: m.hidden }] : [];
+    return n === undefined ? [m] : n ? [{ ...n, id: m.id, coords: m.coords, seen: m.seen, name: m.name ?? (typeof m.title === 'string' && !alike(n.title, m.title) ? m.title : undefined), hidden: m.hidden }] : [];
   }) }));
   restoring = false;
   const lost = [...found.values()].filter((m) => !m).length;
@@ -844,7 +884,7 @@ const sideOf = (p: Pick): Vec3 | undefined => (p.kind === 'face' ? p.normal : vi
 /** Marks a place with a tag, as often as wanted. */
 export async function mark(pick: Pick, tag = get().tag) {
   if (!get().tags.some((t) => t.id === tag)) return;
-  const m: Mark = { id: fresh('f'), tag, pick, side: sideOf(pick), area: null, exact: false };
+  const m: Mark = { id: fresh('f'), tag, pick, side: sideOf(pick), seen: seen(), area: null, exact: false };
   set((s) => ({ marks: [...s.marks, m] }));
   if (pick.kind !== 'face') return;
   try {
@@ -879,7 +919,7 @@ export function removeTag(id: string) {
 // ------------------------------------------------------------------- notes
 
 export function addMemo(pick: Pick) {
-  const m: Memo = { id: fresh('n'), pick, side: sideOf(pick), text: '' };
+  const m: Memo = { id: fresh('n'), pick, side: sideOf(pick), seen: seen(), text: '' };
   set((s) => ({ memos: [...s.memos, m], editing: m.id }));
 }
 /** Also for marks, whose own text replaces the name of the tag */
@@ -930,9 +970,10 @@ export async function loadProperties() {
 // --------------------------------------------------------------- measuring
 
 export function setTool(tool: Tool) {
-  const first = tool === 'select' ? 'auto' : tool === 'frame' ? FILTER[method().steps[0].want] : TOOLS[tool].filters[0];
-  set((s) => ({ tool, home: false, picks: [], sumItems: [], lasso: [], filter: first, aim: null, ...(tool === 'decal' ? { staging: true } : { decal: null, decals: s.decals.every((d) => d.pick) ? s.decals : s.decals.filter((d) => d.pick) }) }));
+  const first = tool === 'select' ? 'auto' : tool === 'frame' ? FILTER[method().steps[0].want] : tool === 'build' ? buildSteps(get().how)[0].filter : TOOLS[tool].filters[0];
+  set((s) => ({ tool, home: false, picks: [], sumItems: [], built: null, lasso: [], filter: first, aim: null, ...(tool === 'decal' ? { staging: true } : { decal: null, decals: s.decals.every((d) => d.pick) ? s.decals : s.decals.filter((d) => d.pick) }) }));
   sync();
+  showWalls();
 }
 
 /** Continues a measurement of one element with the distance to a second one. */
@@ -977,16 +1018,61 @@ export async function click(hit: Hit | null, event: { ctrlKey: boolean; shiftKey
   if (s.tool === 'frame') return takeForFrame(hit);
   const tool = s.tool, picks = [...s.picks, hit.pick];
   set({ picks });
-  if (picks.length < TOOLS[tool].picks) return;
+  if (picks.length < clicks(tool, s.how)) return tool === 'build' ? buildOn(picks) : undefined;
   set({ busy: true });
+  let left: Pick[] = [];
   try {
-    const m = await measure(tool, picks, s.frame, tool === 'center' ? group(hit.leaf).map(parse) : undefined);
-    if (get().tool === tool) set((x) => ({ measurements: [...x.measurements, m], active: m.id }));
+    const m = await measure(tool, picks, s.frame, { how: s.how, nodes: tool === 'center' ? group(hit.leaf).map(parse) : undefined });
+    if (get().tool === tool) set((x) => ({ measurements: [...x.measurements, { ...m, seen: seen() }], active: m.id }));
   } catch (e) {
     fail(e);
+    // Only the second end has to be clicked again.
+    if (tool === 'build') left = share(s.how, 0, picks);
   } finally {
-    set({ busy: false, picks: [] });
+    set({ busy: false });
+    if (get().tool !== tool) set({ picks: [] });
+    else if (tool === 'build') buildTo(left, left.length ? get().built : null);
+    else set({ picks: [] });
   }
+}
+/** Orientation of the view, to come back to it in a video */
+const seen = () => viewer?.rig.rotation.toArray();
+
+function buildTo(picks: Pick[], built = get().built) {
+  const { how } = get();
+  set({ picks, built, filter: buildSteps(how)[picks.length].filter });
+  sync();
+}
+/** Goes on to the next click; the first end is constructed as soon as it can be. */
+async function buildOn(picks: Pick[]) {
+  const { how } = get();
+  if (share(how, 1, picks).length || share(how, 0, picks).length < share(how, 0, buildSteps(how)).length) return buildTo(picks);
+  set({ busy: true });
+  const same = () => get().tool === 'build' && get().how === how && get().picks === picks;
+  try {
+    const first = await endOf(how, 0, picks);
+    if (same()) buildTo(picks, first);
+  } catch (e) {
+    fail(e);
+    if (same()) buildTo([], null);
+  } finally {
+    set({ busy: false });
+  }
+}
+export function buildBack() {
+  const { picks, how, built } = get(), left = picks.slice(0, -1);
+  buildTo(left, left.length < share(how, 0, buildSteps(how)).length ? null : built);
+}
+export function setHows(how: How) {
+  set({ how });
+  setTool('build');
+}
+export function setHow(slot: 0 | 1, kind: RefKind) {
+  const { how, picks, tool } = get(), next: How = slot ? [how[0], kind] : [kind, how[1]];
+  // What has been clicked for the first end stays when only the second one changes.
+  const kept = slot && tool === 'build' ? share(how, 0, picks) : [];
+  set({ how: next });
+  if (kept.length) buildTo(kept); else setTool('build');
 }
 
 async function addToSum(pick: Pick) {
@@ -1016,7 +1102,7 @@ export function commitSum() {
 
 export const setVariant = (id: string, v: number) =>
   set((s) => ({ measurements: s.measurements.map((m) => (m.id === id ? withVariant(m, v) : m)), active: id }));
-export const patchMeasurement = (id: string, patch: Partial<{ name: Text; hidden: boolean }>) =>
+export const patchMeasurement = (id: string, patch: Partial<{ name: Text; hidden: boolean; coords: boolean }>) =>
   set((s) => ({ measurements: s.measurements.map((m) => (m.id === id ? { ...m, ...patch } : m)), ...(patch.hidden && s.active === id ? { active: null } : {}) }));
 export const activate = (id: string | null) => set({ active: id });
 export const removeMeasurement = (id: string) => set((s) => ({ measurements: s.measurements.filter((m) => m.id !== id), active: s.active === id ? null : s.active }));
@@ -1030,7 +1116,7 @@ export function escape() {
   if (s.home) set({ home: false });
   else if (s.aim) setAim(null);
   else if (s.lasso.length) trace([]);
-  else if (s.picks.length) s.tool === 'frame' ? stepBack() : set({ picks: [], sumItems: [] });
+  else if (s.picks.length) s.tool === 'frame' ? stepBack() : s.tool === 'build' ? buildBack() : set({ picks: [], sumItems: [] });
   else if (s.tool !== 'select') setTool('select');
   else {
     select([]);
@@ -1068,19 +1154,41 @@ export function sectionRange(s: Section): [number, number] {
 
 export function setSection(patch: Partial<Section>) {
   const old = get().section;
+  if (patch.on && !old.on && !patch.base) {
+    // Back to where it was, or for the first time across the direction of view, through the middle
+    const [lo, hi] = sectionRange(old);
+    if (placed && old.offset > lo && old.offset < hi) patch = { ...patch, offset: old.offset };
+    else patch = { ...patch, ...towards([...get().frame.axes].sort((a, b) => facing(b) - facing(a))[0]) };
+  }
   const next = { ...old, ...patch };
+  if (next.on) placed = true;
   if (patch.on === false) next.only = false;
   if (patch.offset === undefined) {
-    const turned = patch.base || patch.tiltA !== undefined || patch.tiltB !== undefined || (patch.on && !old.on);
-    if (patch.flipped !== undefined && patch.flipped !== old.flipped) next.offset = -old.offset;
-    else if (turned) {
+    const turned = (patch.base && patch.base !== old.base) || patch.tiltA === 0 && patch.tiltB === 0 && !!(old.tiltA || old.tiltB) || patch.tiltA !== undefined || patch.tiltB !== undefined || (patch.on && !old.on);
+    if (turned) {
       const [lo, hi] = sectionRange(next);
       next.offset = (lo + hi) / 2;
-    }
+    } else if (next.flipped !== old.flipped) next.offset = -old.offset;
   }
   set({ section: next, ...(next.on ? {} : { aim: null }) });
   sync();
   refreshSection();
+}
+
+const eye = (): Vec3 => viewer?.toEye(viewer.center) ?? [0, 0, 1];
+const facing = (d: Vec3) => Math.round(Math.abs(d.reduce((a, v, i) => a + v * eye()[i], 0)) * 100);
+/** Direction of a cut whose open side is turned to the viewer */
+const towards = (base: Vec3) => ({ base, tiltA: 0, tiltB: 0, flipped: base.reduce((a, v, i) => a + v * eye()[i], 0) < 0 });
+export const cutAcross = (base: Vec3) => setSection(towards(base));
+/** Cuts at right angles to `base` through a point. */
+function cutThrough(base: Vec3, at: Vec3) {
+  const t = towards(base);
+  setSection({ ...t, on: true, offset: at.reduce((a, v, i) => a + v * base[i], 0) * (t.flipped ? -1 : 1) });
+}
+export function resetSection() {
+  set({ section: { ...START } });
+  placed = false;
+  setSection({ on: true });
 }
 
 export function setAim(aim: Aim | null) {
@@ -1089,6 +1197,16 @@ export function setAim(aim: Aim | null) {
 }
 
 async function take(aim: Aim, p: Pick) {
+  if (aim === 'section-point') {
+    const e = await api.entity(p), s = get().section, axis = e.direction, round = e.radius !== null && axis, at = round || e.geometry === 'sphere' ? heart(e) : p.point, n = sectionNormal(s);
+    // Holes are cut open along their axis.
+    if (round && Math.abs(axis.reduce((a, v, i) => a + v * n[i], 0)) > 0.5) {
+      const across = get().frame.axes.filter((a) => Math.abs(a.reduce((q, v, i) => q + v * axis[i], 0)) < 1e-3).sort((a, b) => facing(b) - facing(a))[0];
+      if (across) { cutThrough(across, at); return setAim(null); }
+    }
+    setSection({ on: true, offset: at.reduce((a, v, i) => a + v * n[i], 0) });
+    return setAim(null);
+  }
   if (p.kind === 'face' && p.normal) {
     if (aim === 'section-face') alignSection(p);
     else viewer?.face(p.normal);
@@ -1104,8 +1222,8 @@ async function take(aim: Aim, p: Pick) {
   }
   if (!dir) return toast(aim === 'section-edge' ? tr('Choose a straight edge or an arc.', 'Wähle eine gerade Kante oder einen Kreisbogen.') : tr('Choose a straight edge.', 'Wähle eine gerade Kante.'));
   if (aim === 'section-edge') {
-    const l = Math.hypot(...dir), base = dir.map((v) => v / l) as Vec3;
-    setSection({ on: true, base, tiltA: 0, tiltB: 0, flipped: false, offset: p.point.reduce((a, v, i) => a + v * base[i], 0) });
+    const l = Math.hypot(...dir);
+    cutThrough(dir.map((v) => v / l) as Vec3, p.point);
   } else viewer?.level(dir, aim === 'view-x' ? 'x' : 'y');
   setAim(null);
 }
@@ -1126,13 +1244,13 @@ export function wallEvent({ wall, kind, offset }: WallEvent) {
   if (kind === 'flip') return setSection({ flipped: !s.flipped });
   const plane = planes().find((w) => w.key === wall.key);
   // An idle wall becomes the cutting one as soon as it is touched.
-  const turn = !wall.active && plane ? { base: plane.base, tiltA: 0, tiltB: 0, flipped: false } : {};
+  const turn = !wall.active && plane ? towards(plane.base) : null;
   if (kind === 'select') {
-    if (!wall.active) setSection(turn);
+    if (turn) setSection(turn);
     return;
   }
   const [lo, hi] = sectionRange({ ...s, ...turn });
-  setSection({ ...turn, offset: Math.min(hi, Math.max(lo, offset)) });
+  setSection({ ...turn, offset: Math.min(hi, Math.max(lo, turn?.flipped ? -offset : offset)) });
 }
 
 /** Looks straight at the cut. */
@@ -1236,6 +1354,12 @@ export function closeAll() {
   for (const d of get().docs) closeDoc(d.id);
 }
 
+/** While measuring, only the cutting plane is there: the others would catch the clicks. */
+function showWalls() {
+  const { section: s, tool } = get();
+  if (s.on) viewer?.setWalls(s.walls ? sectionWalls(s).filter((w) => w.active || tool === 'select') : []);
+}
+
 let running = false;
 let again = false;
 /** Requests new caps; only the latest state matters while dragging. */
@@ -1248,8 +1372,8 @@ export async function refreshSection() {
     return;
   }
   const normal = sectionNormal(s);
-  viewer.setSection({ normal, offset: s.offset, only: s.only });
-  viewer.setWalls(s.walls ? sectionWalls(s) : []);
+  viewer.setSection({ normal, offset: s.offset, only: s.only }, { hatch: s.hatch !== false, rest: !!s.rest });
+  showWalls();
   if (running) {
     again = true;
     return;

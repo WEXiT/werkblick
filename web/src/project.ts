@@ -12,7 +12,7 @@ import { unzip, zip } from './zip';
 import { locale, tr } from './i18n';
 import { FILE } from './frame';
 
-const VERSION = 3; // since 2, parts can be turned; since 3, there are coordinate systems of the user's own
+const VERSION = 4; // since 2, parts can be turned; since 3, there are coordinate systems of the user's own; since 4, built dimensions
 function base64(a: Uint32Array | Float32Array): string {
   const b = new Uint8Array(a.buffer, a.byteOffset, a.byteLength), out: string[] = [];
   for (let i = 0; i < b.length; i += 24_576) out.push(btoa(String.fromCharCode(...b.subarray(i, i + 24_576))));
@@ -41,7 +41,7 @@ export async function saveProject() {
     return { id: d.id, name, path: `modell/${i + 1}-${name.replace(/[\\/:*?"<>|]/g, '_')}`, shape: shape(d.id), data: new Uint8Array(await blob.arrayBuffer()) };
   }));
   const json = JSON.stringify({
-    format: 'Werkblick', version: x.frame !== FILE || x.measurements.some((m) => m.tool === 'center') ? VERSION : [...x.moves.values()].some((m) => m.length > 3) ? 2 : 1, saved: new Date().toISOString(), files: files.map(({ data: _, ...f }) => f),
+    format: 'Werkblick', version: x.measurements.some((m) => m.tool === 'build') ? VERSION : x.frame !== FILE || x.measurements.some((m) => m.tool === 'center') ? 3 : [...x.moves.values()].some((m) => m.length > 3) ? 2 : 1, saved: new Date().toISOString(), files: files.map(({ data: _, ...f }) => f),
     state: { ...pick(x, STATE), decals: x.decals.filter((d) => d.pick) }, tags: x.tags.filter((t) => x.marks.some((m) => m.tag === t.id)),
     views: x.views.map((v) => ({ ...v, pose: flat(v.pose) })), pose: flat(viewer.pose()), offsets: [...offsets], places: [...places], settings: pick(x.settings, SETTINGS), dyes: true,
   }, pack);

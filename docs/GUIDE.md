@@ -38,6 +38,7 @@ The hint above the model tells you at every step what to click next.
 | --- | --- | --- |
 | Hole / length | E | Diameter, radius, depth, length, area, perimeter |
 | Distance | D | Shortest and perpendicular distance, distance of axes and centres, ΔX/ΔY/ΔZ |
+| Build a dimension | 8 | Distance between constructed places: hole centre, edge, wall, intersection, symmetry, see [below](#building-a-dimension) |
 | Angle | W | Angle between the two clicked sides; the supplementary angle can be chosen on the right |
 | Wall thickness | T | Thickness between two clicked, opposite faces |
 | Size | B | Overall size, volume, surface area, centre of mass and, once a material is chosen, the mass |
@@ -63,11 +64,28 @@ Straight edges and arcs that run smoothly into each other are measured one by on
 
 **Points to catch:** with Distance, Coordinate, the 3-point tools and a new coordinate system, small orange squares show the points you can catch: corners, and in STL and 3MF files the points along curves as well. Where they would be too close together they appear as you zoom in. The first point chosen turns into a green square.
 
-**Labels:** below a diameter stand the coordinates of its centre, below a distance its parts along X, Y and Z.
+**Coordinates in the label:** a label shows only the value. For each measurement you can add the coordinates of its centre, or the parts of a distance along X, Y and Z: tick the box in the list on the right, or right-click the label.
 
 **Move a measurement:** drag its label with the mouse. The dimension line follows: around the centre of a circle, or away from the measured points with extension lines. The label keeps its place on the part when you turn the view.
 
 **Save:** above the list, as a table (CSV, for Excel) or as a picture (PNG).
+
+## Building a dimension
+
+**Build** (key 8) measures between places that cannot simply be clicked. On the right you choose **From** and **To**, or one of the usual pairs such as “Hole centre to wall”. The steps below show what to click next.
+
+| Choice | Click | Counts as |
+| --- | --- | --- |
+| Centre | Hole, circle or edge | Centre of the hole or circle, middle of the edge |
+| Point | A place | The corner or point itself |
+| Edge | Straight edge | The whole line, also beyond its ends |
+| Wall / face | Flat face | The whole plane |
+| Intersection | Two edges or walls | Where the two meet, even outside the part |
+| Symmetry | Two places | Exactly half way between the two |
+
+- The distance is always measured at right angles: from a point to the wall, to the edge or to the axis.
+- **Swap** exchanges From and To. Esc takes back the last click.
+- Constructed places are shown in the model with thin lines. If two elements do not meet or run into each other, a message says why.
 
 ## Coordinate system
 
@@ -99,14 +117,23 @@ Coordinates, ΔX/ΔY/ΔZ, overall size, standard views, sections and the data sh
 
 ## Section
 
-“Section” (key S) shows three transparent walls for X, Y and Z around the model.
+**Section** (key S) cuts the part open, at first through the middle and with the open side towards you. Everything you need all the time is in the bar below the model:
 
-- **Move:** drag the wall or the red arrow. For more precision use the slider, the arrow keys or the number on the right.
-- **Other plane:** click another wall or drag it right away. Only one wall cuts at a time.
-- **Show the other side:** click the arrowhead.
-- **At a face / across an edge:** puts the section at the place you click in the model.
-- **Leave a part whole:** right-click a part, “Exclude from section”.
-- **Turn the model:** drag on the model or beside the walls.
+- **X, Y, Z:** cut from the side, from the front or from above.
+- **Slider, arrows, number:** move the section, roughly, step by step or to an exact position. **Middle** brings it back to the middle.
+- **Side** shows the other half, **Straight view** looks straight at the cut surface.
+
+On the right there is more:
+
+- **Through hole, point:** click a hole and the section goes exactly through its centre, lengthways. Any other place works as well.
+- **Along a face / Across an edge:** puts the section at the place you click.
+- **Measure in it:** measure on the cut surface as anywhere else.
+- **Show what is cut away like glass:** the removed half stays visible.
+- **Hatch the cut surface:** as on technical drawings, neighbouring parts in different directions.
+- **Cut at an angle:** tilts the section.
+- The arrow at the top starts again from the beginning.
+
+In the model you can drag the red arrow or one of the walls. To leave a part whole, right-click it and choose “Exclude from section”. If you switch the section off and on again, it is back where it was.
 
 ## Marking and colouring faces
 
@@ -122,12 +149,13 @@ Coordinates, ΔX/ΔY/ΔZ, overall size, standard views, sections and the data sh
 
 On the right there are also commands for giving every part a colour of its own and for going back to the original colours. A right click on a face offers colours as well.
 
-## Photo and 360° video
+## Photo and videos
 
-**Photo / video** in the bar at the top:
+**Photo / video** in the bar at the top has three tabs:
 
 - **Photo:** saves the present view as a PNG in high resolution, with a transparent background if you like and with or without measurements.
-- **360° video:** the part turns once about its vertical axis, starting from the present view. Format, quality and duration can be chosen. The video is compressed (usually MP4 with H.264) and made in the browser. Measurements, marks and notes can turn with it. A **logo** in a corner of your choice and a **text** at the bottom can be added. The background is that of the view; for white, switch on the white background under “Display”.
+- **360° video:** the part turns once about its vertical axis. It begins with the **current view**, just as you see it, or with the **whole part in the picture**. Format, quality and duration can be chosen. The video is compressed (usually MP4 with H.264) and made in the browser. Measurements, marks and notes can turn with it. A **logo** in a corner of your choice and a **text** at the bottom can be added. The background is that of the view; for white, switch on the white background under “Display”.
+- **Measuring video:** shows measurements, marks and notes one after another, at the end all together. You choose which of the three kinds appear, how long each one is shown and whether what has been shown stays. The picture stays as it is, turns to each place in the view it was measured in, or turns once all around. Hidden measurements are left out.
 
 Videos need an address that begins with `https://`.
 

@@ -2,15 +2,20 @@ import { Eraser, FileUp, MousePointer2, Ruler, X } from 'lucide-react';
 import { useEffect, useLayoutEffect, useMemo, useRef, useState, type ReactNode } from 'react';
 import { api, host } from '#backend';
 import type { Info, Vec3 } from '../api';
-import { ARROW, isShown, layout, notes, paintNotes, type Note } from '../callouts';
+import type { Ref } from '../build';
+import { ARROW, isShown, layout, notes, paintNotes, show, type Note } from '../callouts';
 import { formatPoint } from '../format';
 import { PALETTE, type Mark, type Tag } from '../tags';
 import { offsets, placeOf, places } from '../labels';
+import { BuildChoice } from './BuildPanel';
 import { Colors } from './Colors';
+import { coordsText } from './Inspector';
+import { SectionBar } from './SectionBar';
 import { Lasso } from './Lasso';
 import { MoveBar } from './MoveBar';
 import { KEEP, lookName } from '../materials';
-import { detail, drawing, nameOf, preview, shownText, TOOLS, type Measurement } from '../measure';
+import { buildSteps } from '../build';
+import { clicks, detail, drawing, endOf, nameOf, preview, shownText, TOOLS, type Measurement } from '../measure';
 import { figure, middle, placeAt } from '../placing';
 import * as s from '../state';
 import { arcPoints } from '../viewer/dimension';
@@ -90,15 +95,15 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
   }, []);
 
   const redraw = () => {
-    const x = s.live(s.useStore.getState()), once = new Map(x.marks.map((m) => [`${m.pick.doc}:${m.pick.node}:${m.pick.kind}:${m.pick.kind === 'point' ? m.id : m.pick.index}`, m]));
-    s.getViewer()?.draw(x.measurements.filter((m) => isShown(m, x.active)).map((m) => ({ ...drawing(m, x.settings), id: m.id, active: m.id === x.active })));
-    const colors = new Map(x.tags.filter((t) => !t.hidden).map((t) => [t.id, t.color]));
-    s.getViewer()?.showMarks([...once.values()].flatMap((m) => (colors.has(m.tag) ? [{ pick: m.pick, color: colors.get(m.tag)! }] : [])));
+    const x = s.live(s.useStore.getState()), v = s.getViewer();
+    // A video shows one after another by itself.
+    if (!v || x.recording !== null) return;
+    show(v, x, x.active, x.built ? [{ id: 'built', active: true, lines: x.built.guides, points: x.built.points }] : []);
     const current = x.measurements.find((m) => m.id === x.active);
     s.getViewer()?.showPicks(x.picks.length ? x.picks : current?.picks ?? [], x.picks.length > 0);
   };
   // Longer or shorter texts may need other places.
-  useEffect(redraw, [measurements, active, picks, docs, settings.radius, settings.inch, settings.decimals, settings.language, st.frame, marks, tags, hidden, st.moves, st.shift, st.outdated]);
+  useEffect(redraw, [measurements, active, picks, st.built, st.recording === null, docs, settings.radius, settings.inch, settings.decimals, settings.language, st.frame, marks, tags, hidden, st.moves, st.shift, st.outdated]);
   useEffect(() => {
     if (!menu) return;
     const close = (e: Event) => { if (!(e.target as HTMLElement).closest?.('.context')) s.openMenu(null); };
@@ -107,11 +112,12 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
     return () => { removeEventListener('pointerdown', close, true); removeEventListener('keydown', close); };
   }, [menu]);
 
-  const steps = tool === 'select' || aim ? 1 : tool === 'frame' ? METHODS.find((m) => m.id === st.frameBy)!.steps.length : TOOLS[tool].hint.length;
+  const steps = tool === 'select' || aim ? 1 : tool === 'frame' ? METHODS.find((m) => m.id === st.frameBy)!.steps.length : tool === 'build' ? clicks(tool, st.how) : TOOLS[tool].hint.length;
+  const building = () => { const x = buildSteps(st.how)[Math.min(picks.length, steps - 1)]; return `${x.slot ? tr('To: ', 'Bis: ') : tr('From: ', 'Von: ')}${say(x.hint)}`; };
   const coat = st.brush.kind === 'material', glass = coat && s.clearBrush();
   const finish = st.brush.material === null ? tr('Remove material', 'Material entfernen') : st.brush.material !== KEEP ? lookName(`${st.brush.material}/${st.brush.texture}`) : st.brush.texture ? lookName(`none/${st.brush.texture}`) : tr('Surface as material', 'Struktur wie Material');
   const coating = `${finish}: ${glass ? tr('click a part', 'Bauteil anklicken') : st.brush.what === 'face' ? tr('click a face', 'Fläche anklicken') : tr('click an element', 'Element anklicken')}`;
-  const hint = !docs.length ? null : st.home ? null : aim ? say(s.AIMS[aim].hint) : tool === 'select' ? null : tool === 'paint' ? (coat ? coating : st.brush.what === 'area' ? (st.lasso.length ? tr('Click corners, double-click closes', 'Ecken klicken, Doppelklick schließt') : tr('Outline the area corner by corner', 'Bereich Ecke für Ecke umranden')) : st.brush.what === 'face' ? tr('Click a face', 'Fläche anklicken') : tr('Click an element', 'Element anklicken')) : tool === 'decal' ? (st.decals.find((d) => d.id === st.decal)?.pick ? tr('Drag or click to move it', 'Ziehen oder klicken, um es zu versetzen') : tr('Click a place on the part', 'Stelle am Bauteil anklicken')) : tool === 'tag' ? (tags.length ? tr(`Click places: “${tags.find((t) => t.id === st.tag)?.name ?? ''}”`, `Stellen anklicken: „${tags.find((t) => t.id === st.tag)?.name ?? ''}“`) : tr('First create a tag on the right', 'Lege rechts zuerst einen Tag an')) : tool === 'move' && st.turning ? (st.selected.size ? tr('Drag a ring or choose an angle', 'An einem Ring ziehen oder Winkel wählen') : tr('Click the part you want to turn', 'Teil anklicken, das du drehen willst')) : tool === 'frame' ? say(s.nextStep(st).hint) : say(TOOLS[tool].hint[Math.min(picks.length, TOOLS[tool].hint.length - 1)]);
+  const hint = !docs.length ? null : st.home ? null : aim ? say(s.AIMS[aim].hint) : tool === 'select' ? null : tool === 'paint' ? (coat ? coating : st.brush.what === 'area' ? (st.lasso.length ? tr('Click corners, double-click closes', 'Ecken klicken, Doppelklick schließt') : tr('Outline the area corner by corner', 'Bereich Ecke für Ecke umranden')) : st.brush.what === 'face' ? tr('Click a face', 'Fläche anklicken') : tr('Click an element', 'Element anklicken')) : tool === 'decal' ? (st.decals.find((d) => d.id === st.decal)?.pick ? tr('Drag or click to move it', 'Ziehen oder klicken, um es zu versetzen') : tr('Click a place on the part', 'Stelle am Bauteil anklicken')) : tool === 'tag' ? (tags.length ? tr(`Click places: “${tags.find((t) => t.id === st.tag)?.name ?? ''}”`, `Stellen anklicken: „${tags.find((t) => t.id === st.tag)?.name ?? ''}“`) : tr('First create a tag on the right', 'Lege rechts zuerst einen Tag an')) : tool === 'move' && st.turning ? (st.selected.size ? tr('Drag a ring or choose an angle', 'An einem Ring ziehen oder Winkel wählen') : tr('Click the part you want to turn', 'Teil anklicken, das du drehen willst')) : tool === 'frame' ? say(s.nextStep(st).hint) : tool === 'build' ? building() : say(TOOLS[tool].hint[Math.min(picks.length, TOOLS[tool].hint.length - 1)]);
   const shown = notes(seen);
   const working = jobs.length > 0 || uploading > 0;
   const extensions = useMemo(() => formats.map((f) => f.name).join(', '), [formats]);
@@ -136,6 +142,7 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
         <strong>{hint}</strong>
         {tool === 'tag' && !aim && tags.length > 1 && <select aria-label="Tag" value={st.tag} onChange={(e) => { s.chooseTag(e.target.value); e.target.blur(); }}>{tags.map((t) => <option key={t.id} value={t.id}>{t.name}</option>)}</select>}
         {tool === 'frame' && !aim && <select className="narrow" aria-label={tr('Method', 'Verfahren')} value={st.frameBy} onChange={(e) => { s.setMethod(e.target.value as MethodId); e.target.blur(); }}>{METHODS.map((m) => <option key={m.id} value={m.id}>{say(m.name)}</option>)}</select>}
+        {tool === 'build' && !aim && <BuildChoice />}
         {tool === 'center' && !aim && docs.some((d) => d.scene.nodes.filter((n) => n.part !== null).length > 1) && <div className="segments" role="radiogroup" aria-label={tr('Centre of what', 'Mittelpunkt wovon')}>
           <button role="radio" aria-checked={!st.whole} title={tr('Only the clicked part', 'Nur das angeklickte Teil')} onClick={() => s.setWhole(false)}>{tr('Part', 'Teil')}</button>
           <button role="radio" aria-checked={st.whole} title={tr('All parts of the same file together', 'Alle Teile derselben Datei zusammen')} onClick={() => s.setWhole(true)}>{tr('File', 'Datei')}</button>
@@ -161,6 +168,8 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
         </>}
         <button title={tr('End (Esc)', 'Beenden (Esc)')} onClick={() => (aim ? s.setAim(null) : s.setTool('select'))}><X /></button>
       </div>}
+
+      {docs.length > 0 && st.section.on && !st.home && !st.showing && st.recording === null && !working && <SectionBar />}
 
       {docs.length > 0 && st.home && !working && <div className="empty over">
         <h1><Logo /></h1>
@@ -194,7 +203,7 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
       </div>}
 
       {st.recording !== null && <div className="shield"><div className="jobs"><div className="job" role="status">
-        <span>{tr('Creating 360° video', '360°-Video wird erstellt')}</span><small>{Math.round(st.recording * 100)} %</small>
+        <span>{st.filming === 'tour' ? tr('Creating measuring video', 'Messvideo wird erstellt') : tr('Creating 360° video', '360°-Video wird erstellt')}</span><small>{Math.round(st.recording * 100)} %</small>
         <progress value={st.recording} />
         <button autoFocus onClick={s.stopVideo}>{tr('Cancel', 'Abbrechen')}</button>
       </div></div></div>}
@@ -214,8 +223,8 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
 
 /** Shows what a click would measure, beside the element under the mouse. */
 function Preview() {
-  const hit = s.useHover((x) => x.hit), { settings, frame, tool, picks } = s.useStore();
-  const [found, setFound] = useState<{ tool: string; picks: typeof picks; m: Measurement } | null>(null);
+  const hit = s.useHover((x) => x.hit), { settings, frame, tool, picks, how } = s.useStore();
+  const [found, setFound] = useState<{ tool: string; picks: typeof picks; how: typeof how; m: Measurement | null; end: Ref | null } | null>(null);
   const wanted = useRef<Hit | null>(null), running = useRef(false);
   useEffect(() => {
     wanted.current = hit;
@@ -225,22 +234,24 @@ function Preview() {
       // One question at a time, and always the latest: the mouse is faster than some answers.
       for (let h = wanted.current; h; h = wanted.current === h ? null : wanted.current) {
         const x = s.useStore.getState();
-        const m = x.busy ? null : await preview(x.tool, [...x.picks, h.pick], x.frame).catch(() => null);
-        setFound(m && { tool: x.tool, picks: x.picks, m });
+        const all = [...x.picks, h.pick], m = x.busy ? null : await preview(x.tool, all, x.frame, x.how).catch(() => null);
+        // The end a click would complete, such as an intersection
+        const end = x.busy || m || x.tool !== 'build' || x.built ? null : await endOf(x.how, 0, all).catch(() => null);
+        setFound(m || end ? { tool: x.tool, picks: x.picks, how: x.how, m, end } : null);
       }
       running.current = false;
     })();
-  }, [hit, tool, picks, frame]);
-  const v = s.getViewer(), m = hit && found?.tool === tool && found.picks === picks ? found.m : null;
+  }, [hit, tool, picks, frame, how]);
+  const v = s.getViewer(), now = hit && found?.tool === tool && found.picks === picks && found.how === how ? found : null, m = now?.m ?? null, end = now?.end ?? null;
   useEffect(() => {
-    if (!m) return v?.showTrial([], []);
+    if (!m) return v?.showTrial(end?.guides ?? [], end?.points ?? []);
     const { what, lines, guides = [], arc, points } = drawing(m, settings);
     v?.showTrial([...lines, ...guides, ...(what?.kind === 'line' ? [[what.a, what.b]] : []), ...(arc ? [arcPoints(arc)] : [])], what?.kind === 'round' ? [what.center] : m.tool === 'element' ? [] : points.filter((p) => picks.every((q) => q.point.some((c, i) => Math.abs(c - p[i]) > 1e-4))));
-  }, [m, settings.radius]);
+  }, [m, end, settings.radius]);
   useEffect(() => () => s.getViewer()?.showTrial([], []), []);
-  if (!v || !hit || !m) return null;
-  const p = v.project(hit.pick.point), more = detail(m, settings, frame);
-  return <div className="preview" style={{ transform: `translate(${p.x + 16}px, ${p.y + 18}px)` }}>{say(m.variants[m.variant]?.name ?? m.title)}<b>{shownText(m, settings, frame)}</b>{more && <small>{more}</small>}</div>;
+  if (!v || !hit || !now) return null;
+  const p = v.project(hit.pick.point);
+  return <div className="preview" style={{ transform: `translate(${p.x + 16}px, ${p.y + 18}px)` }}>{m ? <>{say(m.variants[m.variant]?.name ?? m.title)}<b>{shownText(m, settings, frame)}</b></> : say(end!.name)}</div>;
 }
 
 function Pointed({ idle, busy }: { idle: string; busy: boolean }) {
@@ -326,6 +337,7 @@ function MeasureMenu({ id, x, y }: { id: string; x: number; y: number }) {
         : <button role="menuitem" onClick={() => setNaming(true)}>{m.name ? tr('Rename', 'Umbenennen') : tr('Give it a name', 'Namen geben')}</button>}
       {item(tr('Delete', 'Löschen'), () => s.removeMeasurement(id))}
       {item(isShown(m, active) ? tr('Hide', 'Ausblenden') : tr('Show', 'Einblenden'), () => s.patchMeasurement(id, { hidden: isShown(m, active) }))}
+      {!!detail(m, settings, frame) && <button role="menuitemcheckbox" aria-checked={!!m.coords} onClick={() => { s.patchMeasurement(id, { coords: !m.coords }); s.openMenu(null); }}>{coordsText(m)}</button>}
       {m.tool === 'element' && item(tr('Measure distance from here', 'Abstand von hier messen'), () => s.measureFrom(m.picks[0]))}
       {['point', 'center', 'circle3'].includes(m.tool) && item(tr('Set origin here', 'Nullpunkt hierher setzen'), () => s.setFrame({ ...frame, origin: m.anchor }))}
       <hr />

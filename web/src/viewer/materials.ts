@@ -516,6 +516,56 @@ export function snapMaterial(color: string, uncut: boolean): THREE.ShaderMateria
   });
 }
 
+/** What a section has cut away, as if made of glass; the opposite of `clip`. Lines are not shaded. */
+export function restMaterial(color: THREE.Color, opacity: number, lines: boolean): THREE.ShaderMaterial {
+  return new THREE.ShaderMaterial({
+    uniforms: { ...shared, uColor: { value: color }, uOpacity: { value: opacity } },
+    defines: lines ? { LINES: 1 } : {},
+    side: THREE.DoubleSide,
+    transparent: true,
+    depthWrite: false,
+    vertexShader: /* glsl */ `
+      varying vec3 vWorld, vNormal;
+      void main() {
+        vec4 w = modelMatrix * vec4(position, 1.0);
+        vWorld = w.xyz;
+        #ifndef LINES
+          vNormal = mat3(viewMatrix) * mat3(modelMatrix) * normal;
+        #endif
+        gl_Position = projectionMatrix * viewMatrix * w;
+      }`,
+    fragmentShader: /* glsl */ `
+      uniform vec4 uPlane; uniform float uOpacity; uniform vec3 uColor; varying vec3 vWorld, vNormal;
+      void main() {
+        if (dot(vWorld, uPlane.xyz) <= uPlane.w) discard;
+        float a = uOpacity;
+        #ifndef LINES
+          // Denser where the surface turns away, as with glass
+          a *= 1.0 + 2.0 * pow(1.0 - abs(normalize(vNormal).z), 2.0);
+        #endif
+        gl_FragColor = vec4(uColor, a);
+      }`,
+  });
+}
+
+/** Hatching of cut surfaces: directions across the lines, as long as lines per unit */
+export const hatch = { uFirst: { value: new THREE.Vector3() }, uSecond: { value: new THREE.Vector3() }, uHatch: { value: 0 } };
+/** Cut surface; neighbouring parts are hatched in different directions, as on drawings. */
+export function capMaterial(second: boolean): THREE.MeshBasicMaterial {
+  const m = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+  m.onBeforeCompile = (s) => {
+    Object.assign(s.uniforms, { uAcross: second ? hatch.uSecond : hatch.uFirst, uHatch: hatch.uHatch });
+    s.vertexShader = `varying vec3 vCut;\n${s.vertexShader}`.replace('#include <begin_vertex>', '#include <begin_vertex>\nvCut = position;');
+    s.fragmentShader = `varying vec3 vCut; uniform vec3 uAcross; uniform float uHatch;\n${s.fragmentShader}`.replace('#include <color_fragment>', `#include <color_fragment>
+      if (uHatch > 0.5) {
+        float at = dot(vCut, uAcross), wide = fwidth(at), line = abs(fract(at) - 0.5) / max(wide, 1e-6);
+        float dark = dot(diffuseColor.rgb, vec3(0.3, 0.6, 0.1)) > 0.35 ? 0.0 : 1.0;
+        diffuseColor.rgb = mix(diffuseColor.rgb, vec3(dark), 0.42 * (1.0 - smoothstep(0.4, 1.1, line)) * (1.0 - smoothstep(0.2, 0.5, wide)));
+      }`);
+  };
+  return m;
+}
+
 /** Flat translucent overlay for picked faces. */
 export function overlayMaterial(color: string, opacity: number, uncut = false): THREE.ShaderMaterial {
   return new THREE.ShaderMaterial({

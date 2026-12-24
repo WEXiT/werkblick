@@ -2,6 +2,7 @@
 
 import { api } from '#backend';
 import type { Entity, NodeRef, Pick, Span, Vec3 } from './api';
+import { refOf, share, buildSteps, span as spanOf, type How, type Ref } from './build';
 import { convert, describe, format, formatPoint, isFull, lengthDecimals, number, type Quantity, type Units } from './format';
 import type { Dimensioned } from './placing';
 import { along as partsOf, centreOf, FILE, inside, type Frame } from './frame';
@@ -10,7 +11,7 @@ import type { PickFilter } from './viewer/picking';
 import { alike, blend, say, tr, type Text } from './i18n';
 import { add, cross, dot, heart, len, mid, sub, unit } from './vectors';
 
-export type Tool = 'select' | 'element' | 'distance' | 'angle' | 'angle3' | 'circle3' | 'point' | 'wall' | 'sum' | 'tag' | 'note' | 'paint' | 'decal' | 'move' | 'center' | 'frame';
+export type Tool = 'select' | 'element' | 'distance' | 'build' | 'angle' | 'angle3' | 'circle3' | 'point' | 'wall' | 'sum' | 'tag' | 'note' | 'paint' | 'decal' | 'move' | 'center' | 'frame';
 
 export interface Row { label: Text; value: number; quantity: Quantity }
 /** What belongs to a value in the model */
@@ -35,6 +36,12 @@ export interface Measurement {
   guides?: Vec3[][];
   arc?: Arc;
   picks: Pick[]; hidden?: boolean;
+  /** Coordinates of the centre, or the parts along X, Y and Z, stand below the value in the model. */
+  coords?: boolean;
+  /** Orientation of the view it was taken in, for the video that shows one after another */
+  seen?: number[];
+  /** What the two ends of a built dimension are */
+  how?: How;
   /** Centre finder: all parts that belong together */
   nodes?: NodeRef[];
 }
@@ -56,15 +63,15 @@ export function drawing(m: Measurement, u: Units): Pick3 {
   }
   // Distances, walls, and the length of a straight edge
   const edge = m.tool === 'element' && m.main.prefix === 'L ' && m.points.length === 2 && Math.abs(len(sub(m.points[1], m.points[0])) - m.main.value) < 1e-4 * m.main.value;
-  const span = edge ? m.points : m.tool === 'distance' || m.tool === 'wall' ? m.lines[0] : [];
+  const span = edge ? m.points : ['distance', 'build', 'wall'].includes(m.tool) ? m.lines[0] : [];
   if (span.length !== 2 || len(sub(span[1], span[0])) < 1e-9) return m;
   return { lines: edge ? m.lines : m.lines.slice(1), points: edge ? m.points : [...m.points, ...span], guides: m.guides, arc: m.arc, anchor: m.anchor, what: { kind: 'line', a: span[0], b: span[1] } };
 }
 type Pick3 = { lines: Vec3[][]; points: Vec3[]; guides?: Vec3[][]; arc?: Arc; anchor: Vec3; what?: Dimensioned };
 
-/** Second line of a text in the model: centre of a round shape, or a distance along the axes. */
+/** Coordinates that go with a value: centre of a round shape, or a distance along the axes. */
 export function detail(m: Measurement, u: Units, f: Frame): string {
-  const way = m.tool === 'distance' && !m.variants[m.variant].axis ? m.lines[0] : null;
+  const way = (m.tool === 'distance' || m.tool === 'build') && !m.variants[m.variant].axis ? m.lines[0] : null;
   const values = m.round ? inside(m.round.center, f) : way ? partsOf(sub(way[1], way[0]), f).map(Math.abs) : [];
   return values.length ? `(${values.map((v) => number(convert(v, 'length', u), lengthDecimals(u))).join(tr(', ', '; '))})` : '';
 }
@@ -76,6 +83,8 @@ export const shownText = (m: Measurement, u: Units, f: Frame): string => (m.text
 
 export const TOOLS: Record<Exclude<Tool, 'select'>, { name: Text; hint: Text[]; filters: PickFilter[]; key: string; picks: number }> = {
   distance: { name: ['Distance', 'Abstand'], hint: [['Click the first place', 'Erste Stelle anklicken'], ['Now click the second place', 'Jetzt die zweite Stelle anklicken']], filters: ['auto', 'face', 'edge', 'point'], key: 'D', picks: 2 },
+  // Its steps depend on what is to be measured, see `build.ts`.
+  build: { name: ['Build', 'Bauen'], hint: [''], filters: ['auto'], key: '8', picks: Infinity },
   element: { name: ['Hole / length', 'Loch / Länge'], hint: [['Click a hole, an edge or a face', 'Loch, Kante oder Fläche anklicken']], filters: ['auto', 'face', 'edge'], key: 'E', picks: 1 },
   angle: { name: ['Angle', 'Winkel'], hint: [['Click the first face or straight edge', 'Erste Fläche oder gerade Kante anklicken'], ['Now click the second face or edge', 'Jetzt die zweite Fläche oder Kante anklicken']], filters: ['auto', 'face', 'edge'], key: 'W', picks: 2 },
   angle3: { name: ['Angle, 3 points', 'Winkel 3 Punkte'], hint: [['Click a point on the first leg', 'Punkt auf dem ersten Schenkel anklicken'], ['Now click the vertex', 'Jetzt den Scheitelpunkt anklicken'], ['Now click a point on the second leg', 'Jetzt einen Punkt auf dem zweiten Schenkel anklicken']], filters: ['point'], key: 'Q', picks: 3 },
@@ -119,15 +128,31 @@ function entity(p: Pick): Promise<Entity> {
 export const forget = () => known.clear();
 
 /** What a click will show that completes a measurement; for a few tools it would take too long or say nothing. */
-export const preview = async (tool: Tool, picks: Pick[], f: Frame): Promise<Measurement | null> =>
-  (['element', 'distance', 'angle', 'angle3', 'circle3', 'point', 'wall'].includes(tool) && picks.length === TOOLS[tool as 'element'].picks ? measure(tool, picks, f) : null);
+export const preview = async (tool: Tool, picks: Pick[], f: Frame, how: How): Promise<Measurement | null> =>
+  (['element', 'distance', 'build', 'angle', 'angle3', 'circle3', 'point', 'wall'].includes(tool) && picks.length === clicks(tool, how) ? measure(tool, picks, f, { how }) : null);
+/** How many clicks a measurement takes */
+export const clicks = (tool: Tool, how: How) => (tool === 'build' ? buildSteps(how).length : tool === 'select' ? Infinity : TOOLS[tool].picks);
+
+/** One end of a dimension being built, or nothing as long as clicks are missing */
+export async function endOf(how: How, slot: 0 | 1, picks: Pick[]): Promise<Ref | null> {
+  const mine = share(how, slot, picks), steps = buildSteps(how).filter((x) => x.slot === slot).length;
+  return mine.length < steps ? null : refOf(how[slot], await Promise.all(mine.slice(0, steps).map(entity)), mine);
+}
+async function built(picks: Pick[], f: Frame, how: How): Promise<Measurement> {
+  const [a, b] = (await Promise.all([endOf(how, 0, picks), endOf(how, 1, picks)])) as [Ref, Ref], s = spanOf(a, b), exact = (await Promise.all(picks.map(entity))).every((e) => e.exact);
+  const variants = [along(['Distance', 'Abstand'], s, [...a.guides, ...b.guides, ...s.guides])];
+  return withVariant(create('build', blend(a.name, ' – ', b.name), {
+    exact, main: { prefix: '', value: 0, quantity: 'length' }, rows: [], variants: [...variants, ...inAxes(s, f)], anchor: [0, 0, 0], picks, how,
+  }), 0);
+}
 
 /** `f` is the coordinate system the coordinates are for, `nodes` the parts the centre finder takes together. */
-export async function measure(tool: Tool, picks: Pick[], f: Frame, nodes?: NodeRef[]): Promise<Measurement> {
+export async function measure(tool: Tool, picks: Pick[], f: Frame, { nodes, how }: { nodes?: NodeRef[]; how?: How } = {}): Promise<Measurement> {
   switch (tool) {
     case 'element': return element(picks[0], await entity(picks[0]), f);
     case 'point': return coordinate(picks[0], await entity(picks[0]), f);
     case 'distance': return distance(picks, f);
+    case 'build': return built(picks, f, how ?? ['center', 'face']);
     case 'angle': return angle(picks);
     case 'angle3': case 'circle3': return threePoints(tool, picks, f);
     case 'wall': return wall(picks);
@@ -211,18 +236,20 @@ async function distance(picks: Pick[], f: Frame): Promise<Measurement> {
     : round(r.a) && round(r.b) && r.relation.center_distance ? ['Distance between centres', 'Mittelpunktabstand']
     : r.a.geometry === 'plane' && r.b.geometry === 'plane' && r.relation.parallel ? ['Perpendicular distance', 'Senkrechter Abstand'] : ['Shortest distance', 'Kürzester Abstand'];
   const variant = Math.max(0, variants.findIndex((v) => alike(v.name, wanted)));
-  // The same span along one coordinate axis only
-  const [a, b] = variants[variant].lines[0], parts = partsOf(sub(b, a), f), size = len(parts);
-  if (parts.filter((v) => Math.abs(v) > 1e-6 * size).length > 1) parts.forEach((v, i) => {
-    if (Math.abs(v) > 1e-6 * size) {
-      variants.push({ ...along([`Only in ${'XYZ'[i]}`, `Nur in ${'XYZ'[i]}`], { value: Math.abs(v), a, b: add(a, f.axes[i], v) }, [[add(a, f.axes[i], v), b]]), axis: true });
-    }
-  });
+  const [a, b] = variants[variant].lines[0];
+  variants.push(...inAxes({ a, b }, f));
   const rows: Row[] = [];
   if (r.relation.angle !== null) rows.push({ label: ['Angle', 'Winkel'], value: r.relation.angle, quantity: 'angle' });
   return withVariant(create('distance', blend(describe(r.a), ' – ', describe(r.b)), {
     exact: r.exact, main: { prefix: '', value: 0, quantity: 'length' }, rows, variants, anchor: [0, 0, 0], picks,
   }), variant);
+}
+
+/** The same way along one coordinate axis only, if it is not along one anyway */
+function inAxes({ a, b }: { a: Vec3; b: Vec3 }, f: Frame): Variant[] {
+  const parts = partsOf(sub(b, a), f), size = len(parts), counts = (v: number) => Math.abs(v) > 1e-6 * size;
+  if (parts.filter(counts).length < 2) return [];
+  return parts.flatMap((v, i) => (counts(v) ? [{ ...along([`Only in ${'XYZ'[i]}`, `Nur in ${'XYZ'[i]}`], { value: Math.abs(v), a, b: add(a, f.axes[i], v) }, [[add(a, f.axes[i], v), b]]), axis: true }] : []));
 }
 
 const along = (name: Text, { value, a, b }: Span, guides?: Vec3[][]): Variant => ({ name, value, lines: [[a, b]], guides, anchor: mid(a, b) });
@@ -237,13 +264,13 @@ export function withVariant(m: Measurement, variant: number): Measurement {
 /** The same measurement after its parts, and with them its picks, have moved, or in another coordinate system. */
 export async function repeat(m: Measurement, f: Frame): Promise<Measurement> {
   if (m.tool === 'sum') return { ...m, anchor: m.picks[m.picks.length - 1].point };
-  const next = await measure(m.tool, m.picks, f, m.nodes), old = m.variants[m.variant]?.name, i = old === undefined ? -1 : next.variants.findIndex((v) => alike(v.name, old));
+  const next = await measure(m.tool, m.picks, f, m), old = m.variants[m.variant]?.name, i = old === undefined ? -1 : next.variants.findIndex((v) => alike(v.name, old));
   return i >= 0 && i !== next.variant ? withVariant(next, i) : next;
 }
 
 /** ΔX/ΔY/ΔZ of the active distance reading. */
 export function deltas(m: Measurement, f: Frame): Row[] {
-  if (m.tool !== 'distance' || m.variants.some((v) => v.axis)) return [];
+  if ((m.tool !== 'distance' && m.tool !== 'build') || m.variants.some((v) => v.axis)) return [];
   const [a, b] = m.variants[m.variant].lines[0];
   return partsOf(sub(b, a), f).map((v, i) => ({ label: `Δ${'XYZ'[i]}`, value: Math.abs(v), quantity: 'length' }));
 }

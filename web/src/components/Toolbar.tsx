@@ -1,25 +1,23 @@
 import {
-  AlignCenterHorizontal, Axis3d, Box, Crosshair, Info, Camera, Move, MoveHorizontal, MoveVertical, Download, Ellipsis, BoxSelect, Circle, CircleDashed, Eye, FileUp, Focus, ListTree, MapPin, Moon, MousePointer2, Paintbrush, PanelRight, Presentation, RectangleHorizontal, Rotate3d, RotateCw,
-  Ruler, Save, Scissors, Sparkles, Settings2, Sigma, Spline, Square, StickyNote, Sun, Tag, TriangleRight, Undo2, Waypoints, Weight,
+  AlignCenterHorizontal, Axis3d, Box, Crosshair, Info, Move, MoveHorizontal, MoveVertical, Download, Ellipsis, BoxSelect, Circle, CircleDashed, Eye, FileUp, Focus, ListTree, MapPin, Moon, MousePointer2, Paintbrush, PanelRight, Presentation, RectangleHorizontal, Rotate3d, RotateCw,
+  DraftingCompass, Ruler, Save, Scissors, Sparkles, Settings2, Sigma, Spline, Square, StickyNote, Sun, Tag, TriangleRight, Undo2, Waypoints, Weight,
 } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react';
 import { api, host } from '#backend';
 import { TOOLS, type Tool } from '../measure';
-import { videoSize, type VideoOptions } from '../record';
 import * as s from '../state';
 import type { StandardView } from '../viewer/camera';
 import type { DisplayMode } from '../viewer/model';
-import { BrandForm } from './Brand';
-import { saveImage } from './Viewport';
+import { CaptureMenu } from './Capture';
 import { FILE } from '../frame';
-import { locale, say, tr, type Language, type Text } from '../i18n';
+import { say, tr, type Language, type Text } from '../i18n';
 import { About, Flag, Logo } from './About';
 
 export const ICONS: Record<Measuring, ReactNode> = {
-  distance: <Ruler />, element: <Circle />, angle: <TriangleRight />, angle3: <Waypoints />, circle3: <CircleDashed />, wall: <RectangleHorizontal />, point: <MapPin />, sum: <Sigma />, center: <Crosshair />,
+  distance: <Ruler />, build: <DraftingCompass />, element: <Circle />, angle: <TriangleRight />, angle3: <Waypoints />, circle3: <CircleDashed />, wall: <RectangleHorizontal />, point: <MapPin />, sum: <Sigma />, center: <Crosshair />,
 };
 export type Measuring = Exclude<Tool, 'select' | 'tag' | 'note' | 'paint' | 'decal' | 'move' | 'frame'>;
-const MAIN: Measuring[] = ['element', 'distance', 'angle', 'wall'];
+const MAIN: Measuring[] = ['element', 'distance', 'build', 'angle', 'wall'];
 const MORE: Measuring[] = ['angle3', 'circle3', 'sum'];
 /** Tools around coordinates have a menu of their own. */
 const PLACES: Measuring[] = ['center', 'point'];
@@ -27,6 +25,7 @@ const PLACES: Measuring[] = ['center', 'point'];
 export const HELP: Record<Measuring, Text> = {
   element: ['Click once: diameter, length or area', 'Einmal anklicken: Durchmesser, Länge oder Fläche'],
   distance: ['Click two places: distance between them', 'Zwei Stellen anklicken: Abstand dazwischen'],
+  build: ['Build a dimension: from hole centre, edge, point, intersection or symmetry to another one', 'Maß bauen: von Kreismitte, Kante, Punkt, Schnittpunkt oder Symmetrie zu einem anderen'],
   angle: ['Click two faces or edges: angle between them', 'Zwei Flächen oder Kanten anklicken: Winkel dazwischen'],
   wall: ['Click two opposite faces: thickness of the wall', 'Zwei gegenüberliegende Flächen anklicken: Dicke der Wand'],
   angle3: ['Click three points: angle in the middle', 'Drei Punkte anklicken: Winkel in der Mitte'],
@@ -55,7 +54,7 @@ export function Toolbar({ onOpen, panel, setPanel, version }: { onOpen(): void; 
     addEventListener('resize', fit);
     return () => removeEventListener('resize', fit);
   }, [settings.language, tool, turning, canSave]);
-  const empty = !docs.length || home, { video } = settings, setVideo = (v: Partial<VideoOptions>) => s.setSettings({ video: { ...video, ...v } });
+  const empty = !docs.length || home;
   const dark = document.documentElement.dataset.theme === 'dark';
   return (
     <header className="toolbar" ref={bar}>
@@ -113,27 +112,7 @@ export function Toolbar({ onOpen, panel, setPanel, version }: { onOpen(): void; 
           <button role="menuitemcheckbox" aria-checked={settings.white} onClick={() => s.setSettings({ white: !settings.white })}>{tr('White background', 'Weißer Hintergrund')}</button>
           <button role="menuitem" onClick={s.showAll}>{tr('Show everything', 'Alles einblenden')}<kbd>A</kbd></button>
         </Menu>
-        {canSave && <Menu title={tr('Save a photo of the view or a 360° video', 'Foto der Ansicht oder 360°-Video speichern')} icon={<Camera />} label={tr('Photo / video', 'Foto / Video')} brief disabled={empty} stay left>
-          <h2>{tr('Photo of the current view', 'Foto der aktuellen Ansicht')}</h2>
-          <label>{tr('Transparent background', 'Transparenter Hintergrund')}{settings.room !== 'none' && tr(' (without room)', ' (ohne Raum)')}<input type="checkbox" checked={settings.photoClear} onChange={(e) => s.setSettings({ photoClear: e.target.checked })} /></label>
-          <label>{tr('Show measurements and texts', 'Maße und Texte zeigen')}<input type="checkbox" checked={settings.photoLabels} onChange={(e) => s.setSettings({ photoLabels: e.target.checked })} /></label>
-          <button className="primary" data-close onClick={() => saveImage(settings.photoClear, settings.photoLabels)}>{tr('Save photo', 'Foto speichern')}</button>
-          <hr />
-          <h2>{tr('360° video', '360°-Video')}</h2>
-          <label>{tr('Format', 'Format')}
-            <select value={video.format} onChange={(e) => setVideo({ format: e.target.value as VideoOptions['format'] })}><option value="wide">{tr('Wide (16:9)', 'Quer (16:9)')}</option><option value="square">{tr('Square', 'Quadrat')}</option><option value="tall">{tr('Tall (9:16)', 'Hoch (9:16)')}</option></select>
-          </label>
-          <label>{tr('Quality', 'Qualität')}
-            <select value={video.quality} onChange={(e) => setVideo({ quality: e.target.value as VideoOptions['quality'] })}><option value="small">{tr('Small (720p)', 'Klein (720p)')}</option><option value="normal">{tr('Normal (1080p)', 'Normal (1080p)')}</option><option value="high">{tr('High (1440p)', 'Hoch (1440p)')}</option></select>
-          </label>
-          <label>{tr('Length', 'Dauer')}
-            <select value={video.seconds} onChange={(e) => setVideo({ seconds: Number(e.target.value) })}>{[5, 8, 12, 20].map((n) => <option key={n} value={n}>{n}{tr(' seconds', ' Sekunden')}</option>)}</select>
-          </label>
-          <label>{tr('Show measurements and texts', 'Maße und Texte zeigen')}<input type="checkbox" checked={!!video.notes} onChange={(e) => setVideo({ notes: e.target.checked })} /></label>
-          <BrandForm />
-          <p className="note">{tr('About ', 'Etwa ')}{[1, 2].map((k) => ((k * videoSize(video)) / 1e6).toLocaleString(locale(), { maximumFractionDigits: 1 })).join(tr(' to ', ' bis '))}{tr(' MB. The part turns once.', ' MB. Das Bauteil dreht sich einmal.')}</p>
-          <button className="primary" data-close onClick={() => void s.recordVideo()}>{tr('Create video', 'Video erstellen')}</button>
-        </Menu>}
+        {canSave && <CaptureMenu disabled={empty} />}
       </Group>
       <Group name={tr('Annotate', 'Beschriften')}>
         <button className="tool" aria-pressed={tool === 'tag'} disabled={empty} title={tr('Mark any number of places with your own tags (G)', 'Beliebig viele Stellen mit eigenen Tags markieren (G)')} onClick={() => s.setTool(tool === 'tag' ? 'select' : 'tag')}><Tag /><span>{tr('Mark', 'Markieren')}</span></button>
@@ -260,7 +239,7 @@ function SaveMenu({ docs }: { docs: s.DocEntry[] }) {
 const Group = ({ name, children }: { name: string; children: ReactNode }) =>
   <div className="group" role="group" aria-label={name}><div>{children}</div><small aria-hidden>{name}</small></div>;
 
-function Menu({ title, icon, label, children, disabled, stay, left, active, room, brief }: { title: string; icon: ReactNode; label?: string; children: ReactNode; disabled?: boolean; stay?: boolean; left?: boolean; active?: boolean; /** Longest label, so that the others stay where they are */ room?: string; brief?: boolean }) {
+export function Menu({ title, icon, label, children, disabled, stay, left, active, room, brief }: { title: string; icon: ReactNode; label?: string; children: ReactNode; disabled?: boolean; stay?: boolean; left?: boolean; active?: boolean; /** Longest label, so that the others stay where they are */ room?: string; brief?: boolean }) {
   const [open, setOpen] = useState(false);
   const ref = useRef<HTMLDivElement>(null);
   useEffect(() => {

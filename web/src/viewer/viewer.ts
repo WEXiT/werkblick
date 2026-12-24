@@ -11,7 +11,7 @@ import { Callout, Dimension, type Arc } from './dimension';
 import { isClear, lookNumber, lookOf, LOOKS, STRUCTURES, type LightId, type RoomId } from '../materials';
 import { Decals, type Decal } from './decals';
 import { enclosed, type Area } from './lasso';
-import { flags, light, overlayMaterial, setReal, shared, snapMaterial, surfaceMaterial } from './materials';
+import { capMaterial, flags, hatch, light, overlayMaterial, restMaterial, setReal, shared, snapMaterial, surfaceMaterial } from './materials';
 import { placeOf } from '../labels';
 import type { Dimensioned } from '../placing';
 import { keyOf, Model, type DisplayMode, type Leaf } from './model';
@@ -100,6 +100,9 @@ export class Viewer {
   private systemOn = false;
   private readonly dimensions: (Dimension | Callout)[] = [];
   private readonly capGroup = new THREE.Group();
+  /** What the section has cut away */
+  private readonly rest = new THREE.Group();
+  private restOf = '';
   private readonly axes: { scene: THREE.Scene; camera: THREE.OrthographicCamera };
   private readonly observer: ResizeObserver;
   private readonly abort = new AbortController();
@@ -139,7 +142,7 @@ export class Viewer {
     this.rig.rotation.copy(VIEWS.iso);
     this.studio = new Studio(this.renderer);
     this.decals = new Decals(() => { this.decals.refresh(this.mode); this.invalidate(); this.events.pictures(); });
-    this.world.add(this.capGroup, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow, this.room.mesh);
+    this.world.add(this.capGroup, this.rest, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow, this.room.mesh);
     this.overlay.add(this.system, this.walls.handles, this.drawings, this.trial, this.mover.group);
     this.axes = buildAxes();
     this.picker = new Picker(
@@ -591,6 +594,7 @@ export class Viewer {
     for (const d of this.dimensions) if (d instanceof Callout) for (const e of d.ends) all.expandByPoint(p.set(...e));
     if (all.radius > extent.radius) this.rig.update(aspect, all, closest);
     this.updateSnaps();
+    this.updateHatch();
     this.mover.scale(pixel(this.mover.center), eye(this.mover.center));
     for (const o of this.system.children) if (o instanceof THREE.Sprite) o.scale.setScalar(pixel(o.position) * 24);
     if (this.mode === 'real') this.renderReal();
@@ -631,7 +635,7 @@ export class Viewer {
   private steady = false;
 
   private renderReal() {
-    const groups = [this.capGroup, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow], seen = groups.map((g) => g.visible);
+    const groups = [this.capGroup, this.rest, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow], seen = groups.map((g) => g.visible);
     if (this.stale) {
       groups.forEach((g) => { g.visible = false; });
       this.studio.reset();
@@ -644,7 +648,7 @@ export class Viewer {
 
   /** One more drawing for the resting view */
   private improve() {
-    const groups = [this.capGroup, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow], seen = groups.map((g) => g.visible);
+    const groups = [this.capGroup, this.rest, this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow], seen = groups.map((g) => g.visible);
     groups.forEach((g) => { g.visible = false; });
     this.studio.refine(this.shot, true);
     groups.forEach((g, i) => { g.visible = seen[i]; });
@@ -654,20 +658,21 @@ export class Viewer {
 
   /** Brings the picture to the screen and adds what is drawn flat: cuts, marks, highlights. */
   private finishReal() {
-    const r = this.renderer, c = this.rig.camera, flat = [this.capGroup, ...(this.show ? [] : [this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow])];
+    const r = this.renderer, c = this.rig.camera, flat = [this.capGroup, this.rest, ...(this.show ? [] : [this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow])];
     r.clear();
     this.studio.develop();
     if (!flat.some((g) => g.visible && g.children.length)) return;
     const { mesh } = this.room, room = mesh.visible;
     mesh.visible = false;
-    const models = [...this.models.values()], groups = [this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow], seen = groups.map((g) => g.visible), cap = this.capGroup.visible;
+    const models = [...this.models.values()], groups = [this.marks, this.walls.planes, this.picks, this.hoverGroup, this.snaps, this.glow], seen = groups.map((g) => g.visible), cap = this.capGroup.visible, rest = this.rest.visible;
     // First the depth of the model alone, then the rest without the model
     models.forEach((m) => m.onlyDepth(true));
-    for (const g of [...groups, this.capGroup]) g.visible = false;
+    for (const g of [...groups, this.capGroup, this.rest]) g.visible = false;
     r.render(this.world, c);
     models.forEach((m) => { m.onlyDepth(false); m.group.visible = false; });
     groups.forEach((g, i) => { g.visible = seen[i] && !this.show; });
     this.capGroup.visible = cap;
+    this.rest.visible = rest;
     r.render(this.world, c);
     groups.forEach((g, i) => { g.visible = seen[i]; });
     models.forEach((m) => { m.group.visible = true; });
@@ -735,17 +740,16 @@ export class Viewer {
     }
   }
 
-  /** Turns the model once about its own axis that points up most. `frame` draws one position, 0 to 1; `end` restores the view. */
-  turntable(width: number, height: number, ratio: number, drawings = false): { frame(turn: number, ctx: CanvasRenderingContext2D): void; end(): void } {
-    const pose = this.rig.pose(), axis = this.upright(), system = this.system.visible;
-    const rotation = (turn: number) => new THREE.Quaternion().setFromAxisAngle(axis, -turn * 2 * Math.PI).multiply(pose.rotation).normalize();
+  /** Where the camera is for videos. `aspect`: width by height of the picture. */
+  private paths(aspect: number) {
+    const pose = this.rig.pose(), axis = this.upright(), leaves = this.leaves().filter((l) => !l.hidden), center = this.box(leaves).getCenter(new THREE.Vector3());
+    const about = (turn: number) => new THREE.Quaternion().setFromAxisAngle(axis, -turn * 2 * Math.PI);
     // One distance and height for the whole turn, so that nothing leaves the picture and nothing jumps.
-    const leaves = this.leaves().filter((l) => !l.hidden), center = this.box(leaves).getCenter(new THREE.Vector3());
     const corners = leaves.flatMap(({ box: { min, max } }) => Array.from({ length: 8 }, (_, k) => new THREE.Vector3(k & 1 ? max.x : min.x, k & 2 ? max.y : min.y, k & 4 ? max.z : min.z).sub(center)));
     let side = 0, low = Infinity, high = -Infinity;
     const p = new THREE.Vector3();
     for (let n = 0; n < 72; n++) {
-      const inverse = rotation(n / 72).invert();
+      const inverse = about(n / 72).multiply(pose.rotation).normalize().invert();
       for (const c of corners) {
         p.copy(c).applyQuaternion(inverse);
         side = Math.max(side, Math.abs(p.x));
@@ -753,7 +757,41 @@ export class Viewer {
         high = Math.max(high, p.y);
       }
     }
-    const tall = Math.max(high - low, (2 * side * height) / width, 1e-3) * (this.rig.perspective ? 1.35 : 1.14), shift = (high + low) / 2;
+    const margin = this.rig.perspective ? 1.35 : 1.14, all = Math.max(high - low, (2 * side) / aspect, 1e-3) * margin;
+    const whole = { target: center.clone().add(new THREE.Vector3(0, (high + low) / 2, 0).applyQuaternion(pose.rotation)), rotation: pose.rotation, height: all };
+    // As much as can be seen now; beside the part nothing is needed, whatever the shape of the window.
+    const view = { ...pose, height: Math.max(pose.height, Math.min((pose.height * this.width) / this.height, 2 * side * margin) / aspect) };
+    /** The same view after a part of a turn */
+    const turned = (from: Pose, turn: number): Pose => { const q = about(turn); return { target: from.target.clone().sub(center).applyQuaternion(q).add(center), rotation: q.multiply(from.rotation).normalize(), height: from.height }; };
+    return { whole, view, turned };
+  }
+
+  /** Turns the model once about its own axis that points up most, beginning with the present view; `whole`: with all of it in the picture. */
+  turntable(width: number, height: number, ratio: number, { drawings, whole }: { drawings: boolean; whole: boolean }) {
+    const paths = this.paths(width / height), from = whole ? paths.whole : paths.view;
+    return this.film(width, height, ratio, drawings, (turn) => paths.turned(from, turn));
+  }
+
+  /** From one place to the next; `way` 0 is the view as it is, 1 the first place. Each gives the orientation it was seen in, or the side it is on. */
+  tour(width: number, height: number, ratio: number, places: { seen?: number[]; side?: Vec3 }[], follow: boolean) {
+    const { view, whole, turned } = this.paths(width / height);
+    if (!follow) return this.film(width, height, ratio, true, (turn) => turned(turn ? whole : view, turn));
+    const first = this.framing(view.rotation, width / height, undefined, this.rig.perspective ? 1.6 : 1.42) ?? view, poses = [first];
+    for (const { seen, side } of places) {
+      // Without a view of its own: turned about until its side faces the viewer
+      const out = side && new THREE.Vector3(...side), facing = (p: Pose) => (out ? out.dot(new THREE.Vector3(0, 0, 1).applyQuaternion(p.rotation)) : 0);
+      const last = poses[poses.length - 1], q = seen ? new THREE.Quaternion().fromArray(seen) : facing(last) > 0.35 || !out ? last.rotation : Array.from({ length: 8 }, (_, i) => turned(first, i / 8)).reduce((a, b) => (facing(b) > facing(a) + 1e-3 ? b : a)).rotation;
+      poses.push(this.framing(q, width / height, undefined, this.rig.perspective ? 1.6 : 1.42) ?? last);
+    }
+    return this.film(width, height, ratio, true, (way) => {
+      const i = Math.min(Math.floor(way), poses.length - 2), a = poses[Math.max(0, i)], b = poses[Math.max(0, i) + 1] ?? a, t = way - Math.max(0, i);
+      return { target: a.target.clone().lerp(b.target, t), rotation: a.rotation.clone().slerp(b.rotation, t), height: a.height + (b.height - a.height) * t };
+    });
+  }
+
+  /** Draws into videos. `frame` draws the camera at a point of its path; `end` restores the view. */
+  private film(width: number, height: number, ratio: number, drawings: boolean, path: (at: number) => Pose): { frame(at: number, ctx: CanvasRenderingContext2D): void; end(): void } {
+    const pose = this.rig.pose(), system = this.system.visible;
     const done = this.stage(ratio, drawings);
     // Shadows that stay with the parts, or they would flicker
     this.passes = 12;
@@ -762,20 +800,21 @@ export class Viewer {
     this.width = width / ratio;
     this.height = height / ratio;
     this.renderer.setSize(this.width, this.height, false);
+    const go = (p: Pose) => {
+      this.rig.rotation.copy(p.rotation);
+      this.rig.target.copy(p.target);
+      this.rig.height = p.height;
+    };
     return {
-      frame: (turn, ctx) => {
-        this.rig.rotation.copy(rotation(turn));
-        this.rig.target.copy(center).add(new THREE.Vector3(0, shift, 0).applyQuaternion(this.rig.rotation));
-        this.rig.height = tall;
+      frame: (at, ctx) => {
+        go(path(at));
         this.stale = true;
         this.render();
         this.background(ctx);
         ctx.drawImage(this.canvas, 0, 0, width, height);
       },
       end: () => {
-        this.rig.rotation.copy(pose.rotation);
-        this.rig.target.copy(pose.target);
-        this.rig.height = pose.height;
+        go(pose);
         this.system.visible = system;
         this.passes = 48;
         this.steady = false;
@@ -870,12 +909,45 @@ export class Viewer {
     return !!c && !this.models.get(doc)?.byNode.get(node)?.uncut && (c.only || c.normal.dot(new THREE.Vector3(...p)) > c.offset + 1e-6 * (1 + Math.abs(c.offset)));
   }
 
-  setSection(clip: { normal: Vec3; offset: number; only: boolean } | null) {
+  setSection(clip: { normal: Vec3; offset: number; only: boolean } | null, { hatch: lines = true, rest = false } = {}) {
     if (clip || this.clip) this.studio.outdated(true);
     this.clip = clip && { ...clip, normal: new THREE.Vector3(...clip.normal).normalize() };
     shared.uClip.value = this.clip ? (this.clip.only ? 2 : 1) : 0;
     if (this.clip) shared.uPlane.value.set(...this.clip.normal.toArray(), this.clip.offset);
+    hatch.uHatch.value = lines ? 1 : 0;
+    this.buildRest(!!clip && rest);
     this.setCaps(null);
+  }
+
+  private buildRest(on: boolean) {
+    const leaves = on ? this.leaves().filter((l) => !l.hidden && !l.uncut && l.part.indices.length) : [], of = leaves.map((l) => `${keyOf(l)}${l.color.getHexString()}`).join();
+    if (of !== this.restOf) {
+      clear(this.rest, true);
+      this.restOf = of;
+      const edge = shared.uEdge.value;
+      for (const l of leaves) {
+        const lines = new THREE.LineSegments(new THREE.BufferGeometry().setAttribute('position', new THREE.BufferAttribute(l.part.edgeSegments(), 3)), restMaterial(edge, 0.3, true));
+        for (const o of [new THREE.Mesh(l.part.geometry, restMaterial(l.color.clone(), 0.07, false)), lines]) {
+          o.frustumCulled = false;
+          o.matrixAutoUpdate = false;
+          o.renderOrder = 2;
+          o.userData.leaf = l;
+          this.rest.add(o);
+        }
+      }
+    }
+    // They may have been moved.
+    for (const o of this.rest.children) o.matrix.copy((o.userData.leaf as Leaf).matrix);
+  }
+
+  /** The hatching belongs to the cut surface and turns with it; its lines keep about the same distance on the screen. */
+  private updateHatch() {
+    if (!this.clip) return;
+    const n = this.clip.normal, side = new THREE.Vector3(0, 0, 1).cross(n);
+    if (side.length() < 0.1) side.set(1, 0, 0);
+    const u = side.normalize(), v = n.clone().cross(u), k = Math.SQRT1_2 / 2 ** Math.round(Math.log2(this.picker.pixel(this.sphere.center) * 9));
+    hatch.uFirst.value.copy(u).add(v).multiplyScalar(k);
+    hatch.uSecond.value.copy(u).sub(v).multiplyScalar(k);
   }
 
   setCaps(data: Container | null) {
@@ -891,7 +963,7 @@ export class Viewer {
         .filter((r): r is { leaf: Leaf; first: number; count: number } => !!r.leaf);
       const materials = ranges.map((r, i) => {
         g.addGroup(r.first, r.count, i);
-        const m = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide, polygonOffset: true, polygonOffsetFactor: 1, polygonOffsetUnits: 1 });
+        const m = capMaterial(i % 2 === 1);
         m.userData.leaf = r.leaf;
         this.capColor(m);
         return m;

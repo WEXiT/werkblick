@@ -7,7 +7,7 @@ import { detail, drawing, labelText, type Measurement } from './measure';
 import { choices, figure, fits, middle, placeAt, type Dimensioned, type Place } from './placing';
 import type { useStore } from './state';
 import { keyOf } from './viewer/model';
-import type { Viewer } from './viewer/viewer';
+import type { Drawing, Viewer } from './viewer/viewer';
 
 type State = ReturnType<typeof useStore.getState>;
 export interface Note {
@@ -23,12 +23,20 @@ export interface Note {
 /** Hidden measurements still appear while they are the active one. */
 export const isShown = (m: Measurement, active: string | null) => !m.hidden || m.id === active;
 
+/** Draws lines and marked faces of everything given; `lit` stands out. */
+export function show(v: Viewer, x: State, lit: string | null, more: Drawing[] = []) {
+  v.draw([...x.measurements.filter((m) => isShown(m, x.active)).map((m) => ({ ...drawing(m, x.settings), id: m.id, active: m.id === lit })), ...more]);
+  const once = new Map(x.marks.map((m) => [`${m.pick.doc}:${m.pick.node}:${m.pick.kind}:${m.pick.kind === 'point' ? m.id : m.pick.index}`, m]));
+  const colors = new Map(x.tags.filter((t) => !t.hidden).map((t) => [t.id, t.color]));
+  v.showMarks([...once.values()].flatMap((m) => (colors.has(m.tag) ? [{ pick: m.pick, color: colors.get(m.tag)! }] : [])));
+}
+
 export function notes({ measurements, marks, memos, editing, tags, active, settings, hidden, frame }: State): Note[] {
   const byId = new Map(tags.map((t) => [t.id, t]));
   return [
     ...measurements.filter((m) => isShown(m, active)).map((m) => {
       const { anchor, arc, what } = drawing(m, settings);
-      return { id: m.id, kind: 'measurement' as const, anchor, text: labelText(m, settings, frame), more: detail(m, settings, frame), from: arc?.center, what };
+      return { id: m.id, kind: 'measurement' as const, anchor, text: labelText(m, settings, frame), more: m.coords ? detail(m, settings, frame) : '', from: arc?.center, what };
     }),
     ...marks.flatMap((m): Note[] => {
       const t = byId.get(m.tag), own = m.text ?? '';
@@ -122,8 +130,8 @@ export function layout(v: Viewer, state: State, kept?: Map<string, number>): Spo
 const HALO = 'rgb(255 255 255 / 0.85)';
 export const ARROW = [11, 4.2] as const; // length and half the width of the head
 
-/** Draws the texts into a picture; `k` picture pixels per pixel on the screen. */
-export function paintNotes(ctx: CanvasRenderingContext2D, k: number, v: Viewer, state: State, kept?: Map<string, number>) {
+/** Draws the texts into a picture; `k` picture pixels per pixel on the screen. `lit` stands out. */
+export function paintNotes(ctx: CanvasRenderingContext2D, k: number, v: Viewer, state: State, kept?: Map<string, number>, lit = state.active) {
   const css = getComputedStyle(document.documentElement);
   ctx.save();
   ctx.textAlign = 'center';
@@ -145,7 +153,8 @@ export function paintNotes(ctx: CanvasRenderingContext2D, k: number, v: Viewer, 
     const color = ctx.strokeStyle;
     if (texts) {
       ctx.setLineDash([]);
-      ctx.lineWidth = k;
+      ctx.lineWidth = (m.id === lit ? 2 : 1) * k;
+      if (m.id === lit && m.kind === 'measurement') ctx.strokeStyle = css.getPropertyValue('--pick');
       ctx.fillStyle = css.getPropertyValue('--label');
       ctx.beginPath();
       ctx.roundRect(x - w / 2, y - h / 2, w, h, 4 * k);

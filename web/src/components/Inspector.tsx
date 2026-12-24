@@ -1,9 +1,9 @@
-import { Axis3d, ChevronLeft, ChevronRight, ChevronsLeft, ChevronsRight, Copy, Download, Eye, EyeOff, FlipHorizontal2, Image, Plus, Ruler, Trash2, Weight, X } from 'lucide-react';
+import { Axis3d, Copy, Crosshair, Download, Eye, EyeOff, Image, Plus, RotateCcw, Ruler, Slash, Square, Trash2, Weight, X } from 'lucide-react';
 import { Fragment, useEffect, type ReactNode } from 'react';
 import type { Vec3 } from '../api';
 import { convert, format, formatPoint, MAX_DECIMALS, unitOf, type Quantity } from '../format';
 import { DENSITIES } from '../materials';
-import { deltas, mainText, nameOf, sum, type Measurement } from '../measure';
+import { deltas, detail, mainText, nameOf, sum, type Measurement } from '../measure';
 import * as s from '../state';
 import { StagePanel } from './Stage';
 import { TagPanel } from './Tags';
@@ -11,8 +11,9 @@ import { ICONS, type Measuring } from './Toolbar';
 import { saveImage } from './Viewport';
 import { blend, locale, say, tr, type Text } from '../i18n';
 import { inside } from '../frame';
-import { dot } from '../vectors';
 import { FramePanel } from './FramePanel';
+import { BuildPanel } from './BuildPanel';
+import { along, direction } from './SectionBar';
 
 export function Inspector() {
   const { section, sumItems, selected, tool, docs, marks, views, memos, measurements, staging, brush } = s.useStore(), painting = tool === 'paint' && brush.kind === 'color';
@@ -22,12 +23,13 @@ export function Inspector() {
       {section.on && <SectionPanel />}
       {painting && <PaintPanel />}
       {tool === 'frame' && <FramePanel />}
+      {tool === 'build' && <BuildPanel />}
       {(tool === 'tag' || marks.length > 0) && <TagPanel />}
       {memos.length > 0 && <MemoPanel />}
       {views.length > 0 && <ViewPanel />}
       {tool === 'sum' && sumItems.length > 0 && <SumPanel />}
       {selected.size > 0 && <PartPanel />}
-      {docs.length > 0 && !measurements.length && !selected.size && !section.on && !staging && tool !== 'tag' && tool !== 'note' && tool !== 'paint' && tool !== 'frame' ? <Guide /> : (!staging || measurements.length > 0) && <MeasurementList />}
+      {docs.length > 0 && !measurements.length && !selected.size && !section.on && !staging && tool !== 'tag' && tool !== 'note' && tool !== 'paint' && tool !== 'frame' && tool !== 'build' ? <Guide /> : (!staging || measurements.length > 0) && <MeasurementList />}
     </aside>
   );
 }
@@ -48,7 +50,7 @@ function Guide() {
 }
 const CHOICES: [Measuring, Text, Text][] = [
   ['element', ['Hole, edge or face', 'Loch, Kante oder Fläche'], ['Click once', 'Einmal anklicken']], ['distance', ['Distance', 'Abstand'], ['Click two places', 'Zwei Stellen anklicken']],
-  ['angle', ['Angle', 'Winkel'], ['Click two faces or edges', 'Zwei Flächen oder Kanten anklicken']], ['wall', ['Wall thickness', 'Wandstärke'], ['Click both sides of the wall', 'Beide Seiten der Wand anklicken']],
+  ['build', ['Build a dimension', 'Maß bauen'], ['Hole centre to wall, intersection, symmetry', 'Kreismitte zu Wand, Schnittpunkt, Symmetrie']], ['angle', ['Angle', 'Winkel'], ['Click two faces or edges', 'Zwei Flächen oder Kanten anklicken']], ['wall', ['Wall thickness', 'Wandstärke'], ['Click both sides of the wall', 'Beide Seiten der Wand anklicken']],
   ['center', ['Centre of the part', 'Mittelpunkt des Bauteils'], ['Click the part', 'Das Bauteil anklicken']],
 ];
 
@@ -86,6 +88,7 @@ function MeasurementList() {
                 {m.variants.map((v, i) => <button key={say(v.name)} role="radio" aria-checked={i === m.variant} onClick={() => s.setVariant(m.id, i)}><span>{say(v.name)}</span>{!m.text && <span>{format(v.value, m.main.quantity, settings)}</span>}</button>)}
               </div>}
               <Rows rows={[...deltas(m, frame), ...m.rows]} />
+              {!!detail(m, settings, frame) && <label className="check"><input type="checkbox" checked={!!m.coords} onChange={(e) => s.patchMeasurement(m.id, { coords: e.target.checked })} />{coordsText(m)}</label>}
               {['point', 'center', 'circle3'].includes(m.tool) && <button className="wide" onClick={() => s.setFrame({ ...frame, origin: m.anchor })}><Axis3d />{tr('Set origin here', 'Nullpunkt hierher setzen')}</button>}
               {m.tool === 'element' && <button className="wide" onClick={() => s.measureFrom(m.picks[0])}><Ruler />{tr('Measure distance from here', 'Abstand von hier messen')}</button>}
               <div className="foot">
@@ -103,6 +106,9 @@ function MeasurementList() {
     </section>
   );
 }
+
+/** What can be shown below the value in the model */
+export const coordsText = (m: Measurement) => (m.round ? tr('Show coordinates of the centre in the model', 'Koordinaten der Mitte im Modell zeigen') : tr('Show parts in X, Y and Z in the model', 'Anteile in X, Y und Z im Modell zeigen'));
 
 const allRows = (m: Measurement, f = s.useStore.getState().frame) => (m.text
   // Every centre with its own coordinates
@@ -236,43 +242,41 @@ function PartPanel() {
 }
 
 function SectionPanel() {
-  const { section: c, settings, aim, frame } = s.useStore();
-  // Counted from the origin of the coordinate system
-  const zero = dot(s.sectionNormal({ ...c, flipped: false }), frame.origin), side = c.flipped ? -1 : 1;
-  const [lo, hi] = s.sectionRange(c);
-  const k = settings.inch ? 1 / 25.4 : 1;
-  const step = (part: number, title: string, icon: ReactNode) => <button title={title} aria-label={title} onClick={() => s.setSection({ offset: Math.min(hi, Math.max(lo, c.offset + (hi - lo) * part)) })}>{icon}</button>;
+  const { section: c, aim, frame } = s.useStore();
   const tilt = (label: string, field: 'tiltA' | 'tiltB') => (
     <label className="slide">{label}
       <input type="range" min={-90} max={90} step={1} value={c[field]} onChange={(e) => s.setSection({ [field]: Number(e.target.value) })} />
       <output>{c[field]}°</output>
     </label>
   );
+  const pick = (to: s.Aim, name: string, title: string, icon: ReactNode) => <button title={title} aria-pressed={aim === to} onClick={() => s.setAim(aim === to ? null : to)}>{icon}{name}</button>;
+  const check = (name: string, on: boolean, set: (on: boolean) => Partial<s.Section>) => <label className="check"><input type="checkbox" checked={on} onChange={(e) => s.setSection({ ...set(e.target.checked), offset: c.offset })} />{name}</label>;
   return (
-    <section>
-      <h2>{tr('Section', 'Schnitt')}<span className="actions"><button title={tr('End section (S)', 'Schnitt beenden (S)')} onClick={() => s.setSection({ on: false })}><X /></button></span></h2>
-      <div className="buttons">
-        {frame.axes.map((a, i) => ['XYZ'[i], a] as const).map(([n, a]) => <button key={n} aria-pressed={!c.tiltA && !c.tiltB && a.every((v, i) => v === c.base[i])} onClick={() => s.setSection({ base: a, tiltA: 0, tiltB: 0, flipped: false })}>{n}</button>)}
-        <button title={tr('Section parallel to a face', 'Schnitt parallel zu einer Fläche')} aria-pressed={aim === 'section-face'} onClick={() => s.setAim(aim === 'section-face' ? null : 'section-face')}>{tr('To face', 'An Fläche')}</button>
-        <button title={tr('Section at right angles through an edge', 'Schnitt senkrecht durch eine Kante')} aria-pressed={aim === 'section-edge'} onClick={() => s.setAim(aim === 'section-edge' ? null : 'section-edge')}>{tr('Across edge', 'Quer zu Kante')}</button>
-        <button title={tr('Show other side (or click the arrow head)', 'Andere Seite zeigen (oder Klick auf die Pfeilspitze)')} onClick={() => s.setSection({ flipped: !c.flipped })}><FlipHorizontal2 />{tr('Side', 'Seite')}</button>
-        <button title={tr('Look straight at the section', 'Gerade auf den Schnitt schauen')} onClick={s.faceSection}>{tr('Top view', 'Draufsicht')}</button>
+    <section className="cut">
+      <h2>{tr('Section', 'Schnitt')}<span className="actions"><button title={tr('Start again: through the middle, everything as at first', 'Neu beginnen: durch die Mitte, alles wie am Anfang')} onClick={s.resetSection}><RotateCcw /></button><button title={tr('End section (S)', 'Schnitt beenden (S)')} onClick={() => s.setSection({ on: false })}><X /></button></span></h2>
+      <h3>{tr('Which way?', 'Welche Richtung?')}</h3>
+      <div className="ways" role="radiogroup" aria-label={tr('Direction', 'Richtung')}>
+        {frame.axes.map((a, i) => <button key={i} role="radio" aria-checked={along(c, a)} onClick={() => s.cutAcross(a)}><b className={'xyz'[i]}>{'XYZ'[i]}</b>{direction(i)}</button>)}
       </div>
-      <label className="slide">{tr('Position', 'Position')}
-        <input type="range" min={lo} max={hi} step={(hi - lo) / 1000 || 1} value={c.offset} onChange={(e) => s.setSection({ offset: Number(e.target.value) })} />
-        <input type="number" aria-label={tr('Position in numbers', 'Position in Zahlen')} step="any" value={Number(((side * c.offset - zero) * k).toFixed(3))} onChange={(e) => { if (e.target.value !== '') s.setSection({ offset: (Number(e.target.value) / k + zero) * side }); }} />
-      </label>
-      <div className="steps">{step(-0.05, tr('Large step back', 'Großer Schritt zurück'), <ChevronsLeft />)}{step(-0.005, tr('Small step back', 'Kleiner Schritt zurück'), <ChevronLeft />)}{step(0.005, tr('Small step forward', 'Kleiner Schritt vor'), <ChevronRight />)}{step(0.05, tr('Large step forward', 'Großer Schritt vor'), <ChevronsRight />)}</div>
-      <details>
-      <summary>{tr('More settings', 'Weitere Einstellungen')}</summary>
-      {tilt(tr('Tilt 1', 'Neigung 1'), 'tiltA')}
-      {tilt(tr('Tilt 2', 'Neigung 2'), 'tiltB')}
-      <label className="check"><input type="checkbox" checked={c.walls} onChange={(e) => s.setSection({ walls: e.target.checked, offset: c.offset })} />{tr('Show walls to drag', 'Ziehbare Wände zeigen')}</label>
-      <label className="check"><input type="checkbox" checked={c.only} onChange={(e) => s.setSection({ only: e.target.checked, offset: c.offset })} />{tr('Show only the cut surface', 'Nur die Schnittfläche zeigen')}</label>
+      <h3>{tr('Where exactly?', 'Wo genau?')}</h3>
+      <div className="kinds">
+        {pick('section-point', tr('Through hole, point', 'Durch Loch, Punkt'), tr('Click a hole or a place: the section goes right through it', 'Loch oder Stelle anklicken: Der Schnitt geht genau hindurch'), <Crosshair />)}
+        {pick('section-face', tr('Along a face', 'Entlang Fläche'), tr('Section parallel to a face', 'Schnitt parallel zu einer Fläche'), <Square />)}
+        {pick('section-edge', tr('Across an edge', 'Quer zu Kante'), tr('Section at right angles through an edge', 'Schnitt senkrecht durch eine Kante'), <Slash />)}
+        <button title={tr('Measure on the cut surface as anywhere else', 'Auf der Schnittfläche messen wie überall')} onClick={() => s.setTool('distance')}><Ruler />{tr('Measure in it', 'Darin messen')}</button>
+      </div>
+      <p className="note">{tr('Below the model you move the section with the slider or a number. In the model you can drag the red arrow.', 'Unter dem Modell verschiebst du den Schnitt mit dem Regler oder einer Zahl. Im Modell kannst du am roten Pfeil ziehen.')}</p>
+      <h3>{tr('Display', 'Anzeige')}</h3>
+      {check(tr('Show what is cut away like glass', 'Abgeschnittenes gläsern zeigen'), !!c.rest, (rest) => ({ rest, ...(rest && { only: false }) }))}
+      {check(tr('Hatch the cut surface', 'Schnittfläche schraffieren'), c.hatch !== false, (hatch) => ({ hatch }))}
+      {check(tr('Show only the cut surface', 'Nur die Schnittfläche zeigen'), c.only, (only) => ({ only, ...(only && { rest: false }) }))}
+      {check(tr('Show walls to drag', 'Ziehbare Wände zeigen'), c.walls, (walls) => ({ walls }))}
+      <details open={!!(c.tiltA || c.tiltB) || undefined}>
+        <summary>{tr('Cut at an angle', 'Schräg schneiden')}</summary>
+        {tilt(tr('Tilt 1', 'Neigung 1'), 'tiltA')}
+        {tilt(tr('Tilt 2', 'Neigung 2'), 'tiltB')}
       </details>
-      {c.walls && <p className="note">{tr('Drag the red arrow to move the section. Clicking another wall changes the direction.', 'Ziehe den roten Pfeil, um den Schnitt zu verschieben. Ein Klick auf eine andere Wand wechselt die Richtung.')}</p>}
       {c.area !== null && <Rows rows={[{ label: tr('Cut surface (approximate)', 'Schnittfläche (Näherung)'), value: c.area, quantity: 'area' }]} />}
     </section>
   );
 }
-

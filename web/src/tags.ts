@@ -5,7 +5,7 @@ import type { Language } from './i18n';
 
 /** `text`: show the name beside each marked place. */
 export interface Tag { id: string; name: string; color: string; hidden: boolean; text: boolean }
-export interface Mark { id: string; tag: string; pick: Pick; /** Where it was marked from */ side?: Vec3; /** Own text instead of the tag's name */ text?: string; area: number | null; exact: boolean }
+export interface Mark { id: string; tag: string; pick: Pick; /** Where it was marked from */ side?: Vec3; /** See `Measurement` */ seen?: number[]; /** Own text instead of the tag's name */ text?: string; area: number | null; exact: boolean }
 
 export const PALETTE = ['#e5484d', '#f2a516', '#f2d93b', '#3fae5a', '#27a5a0', '#3d86e0', '#8a63d2', '#d6569b', '#8a5a3c', '#5d6b78', '#c9d1d8', '#262b30'];
 
