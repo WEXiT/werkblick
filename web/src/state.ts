@@ -216,7 +216,7 @@ export function undo() {
 let toastId = 0;
 export function toast(text: string, kind: Toast['kind'] = 'info') {
   const id = ++toastId;
-  set((s) => ({ toasts: [...s.toasts.slice(-3), { id, text, kind }] }));
+  set((s) => ({ toasts: [...s.toasts.filter((t) => t.text !== text || t.kind !== kind).slice(-3), { id, text, kind }] }));
   setTimeout(() => dismiss(id), kind === 'error' ? 9000 : 4000);
 }
 export const dismiss = (id: number) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) }));
@@ -388,6 +388,8 @@ export function closeDoc(id: string) {
   }));
   if (!get().docs.length) {
     set({ views: [], staging: false, decals: [], frame: FILE, home: false });
+    if (own) setSettings(own);
+    own = null;
     setSection({ on: false });
   }
   past.length = 0;
@@ -628,7 +630,7 @@ export async function remeasure(ids: string[]) {
   restoring = true;
   set((s) => ({ outdated: new Set(), measurements: s.measurements.flatMap((m) => {
     const n = found.get(m.id);
-    return n === undefined ? [m] : n ? [{ ...n, id: m.id, title: alike(n.title, m.title) ? n.title : m.title, hidden: m.hidden }] : [];
+    return n === undefined ? [m] : n ? [{ ...n, id: m.id, name: m.name ?? (typeof m.title === 'string' && !alike(n.title, m.title) ? m.title : undefined), hidden: m.hidden }] : [];
   }) }));
   restoring = false;
   const lost = [...found.values()].filter((m) => !m).length;
@@ -1013,7 +1015,7 @@ export function commitSum() {
 
 export const setVariant = (id: string, v: number) =>
   set((s) => ({ measurements: s.measurements.map((m) => (m.id === id ? withVariant(m, v) : m)), active: id }));
-export const patchMeasurement = (id: string, patch: Partial<{ title: Text; hidden: boolean }>) =>
+export const patchMeasurement = (id: string, patch: Partial<{ name: Text; hidden: boolean }>) =>
   set((s) => ({ measurements: s.measurements.map((m) => (m.id === id ? { ...m, ...patch } : m)), ...(patch.hidden && s.active === id ? { active: null } : {}) }));
 export const activate = (id: string | null) => set({ active: id });
 export const removeMeasurement = (id: string) => set((s) => ({ measurements: s.measurements.filter((m) => m.id !== id), active: s.active === id ? null : s.active }));
@@ -1208,6 +1210,24 @@ export function setFrame(frame: Frame) {
 
 // -------------------------------------------------------------- start page
 
+/** The user's own way of showing models while the demo model is open, which brings its own. */
+let own: Partial<Settings> | null = null;
+
+/** Opens the example that comes with the program, in the language chosen now. */
+export async function openDemo() {
+  const { mode, light, turn, grain, room, base, white, perspective, technical } = get().settings, mine = own ?? { mode, light, turn, grain, room, base, white, perspective, technical };
+  set((s) => ({ uploading: s.uploading + 1 }));
+  try {
+    const answer = await fetch(tr('demo/demo-en.wkk', 'demo/demo-de.wkk'));
+    if (!answer.ok) throw new Error(tr('The demo model could not be loaded.', 'Das Demo-Modell konnte nicht geladen werden.'));
+    if (await (await import('./project')).openProject(new File([await answer.blob()], 'demo.wkk'))) own = mine;
+  } catch (e) {
+    fail(e instanceof TypeError ? new Error(tr('The demo model could not be loaded.', 'Das Demo-Modell konnte nicht geladen werden.')) : e);
+  } finally {
+    set((s) => ({ uploading: s.uploading - 1 }));
+  }
+}
+
 /** The logo leads there. Nothing is closed: it lies in front of the open files. */
 export const goHome = () => { if (get().docs.length) { setTool('select'); set({ home: true, menu: null }); } };
 export function closeAll() {
@@ -1265,7 +1285,7 @@ export function setSettings(patch: Partial<Settings>) {
   }
   set({ settings });
   try {
-    localStorage.setItem(STORAGE, JSON.stringify({ ...settings, room: 'none', ...(get().showing && before && { mode: before }) }));
+    localStorage.setItem(STORAGE, JSON.stringify({ ...settings, ...own, room: 'none', ...(get().showing && before && { mode: before }) }));
   } catch { /* private mode: settings last for this session */ }
   if (['mode', 'perspective', 'system', 'light', 'turn', 'grain', 'room', 'base'].some((k) => k in patch)) sync();
   if ('speed' in patch && get().showing) viewer?.present({ speed: settings.speed });

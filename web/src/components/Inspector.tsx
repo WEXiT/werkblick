@@ -3,7 +3,7 @@ import { Fragment, useEffect, type ReactNode } from 'react';
 import type { Vec3 } from '../api';
 import { convert, format, formatPoint, MAX_DECIMALS, unitOf, type Quantity } from '../format';
 import { DENSITIES } from '../materials';
-import { deltas, mainText, sum, type Measurement } from '../measure';
+import { deltas, mainText, nameOf, sum, type Measurement } from '../measure';
 import * as s from '../state';
 import { StagePanel } from './Stage';
 import { TagPanel } from './Tags';
@@ -77,11 +77,11 @@ function MeasurementList() {
         {[...measurements].reverse().map((m) => (
           <li key={m.id} onContextMenu={(e) => { if (!(e.target as HTMLElement).closest('input')) { e.preventDefault(); s.openMenu({ x: e.clientX, y: e.clientY, measurement: m.id }); } }} className={`${m.id === active ? 'on' : ''}${m.hidden ? ' off' : ''}`}>
             <button className="head" aria-expanded={m.id === active} onClick={() => s.activate(m.id === active ? null : m.id)}>
-              <span className="title">{say(m.title)}{m.sub && <small>{say(m.sub.label)} {format(m.sub.value, m.sub.quantity, settings)}</small>}</span>
+              <span className="title">{nameOf(m)}{m.sub && <small>{say(m.sub.label)} {format(m.sub.value, m.sub.quantity, settings)}</small>}</span>
               <span className="value">{m.text ? 'XYZ' : mainText(m, settings)}</span>
             </button>
             {m.id === active && <div className="body">
-              <input className="rename" aria-label={tr('Name', 'Bezeichnung')} value={say(m.title)} onChange={(e) => s.patchMeasurement(m.id, { title: e.target.value })} />
+              <input className="rename" aria-label={tr('Name', 'Name')} title={tr('The name is also shown in the model', 'Der Name steht auch im Modell')} placeholder={tr('Enter a name', 'Namen eingeben')} maxLength={60} value={m.name ? say(m.name) : ''} onChange={(e) => s.patchMeasurement(m.id, { name: e.target.value })} />
               {m.variants.length > 1 && <div className="variants" role="radiogroup" aria-label={tr('Way of measuring', 'Messart')}>
                 {m.variants.map((v, i) => <button key={say(v.name)} role="radio" aria-checked={i === m.variant} onClick={() => s.setVariant(m.id, i)}><span>{say(v.name)}</span>{!m.text && <span>{format(v.value, m.main.quantity, settings)}</span>}</button>)}
               </div>}
@@ -111,7 +111,7 @@ const allRows = (m: Measurement, f = s.useStore.getState().frame) => (m.text
 
 function copy(m: Measurement) {
   const u = s.useStore.getState().settings;
-  const text = [say(m.title), ...allRows(m).map((r) => `${say(r.label)}\t${format(r.value, r.quantity, u)}`)].join('\n');
+  const text = [nameOf(m), ...allRows(m).map((r) => `${say(r.label)}\t${format(r.value, r.quantity, u)}`)].join('\n');
   // Without https there is no clipboard.
   (navigator.clipboard?.writeText(text) ?? Promise.reject()).then(() => s.toast(tr('Values copied.', 'Werte kopiert.')), () => s.toast(tr('The browser prevented copying.', 'Kopieren wurde vom Browser verhindert.'), 'error'));
 }
@@ -127,7 +127,7 @@ function exportCsv() {
     const parts = [...new Set(m.picks.map(s.leafName))].join(', ');
     for (const r of allRows(m)) {
       const value = (Math.round(convert(r.value, r.quantity, u) * 1e6) / 1e6 || 0).toLocaleString(locale(), { useGrouping: false, maximumFractionDigits: MAX_DECIMALS });
-      lines.push([String(i + 1), cell(say(m.title)), cell(parts), cell(say(r.label)), value, cell(unitOf(r.quantity, u)), cell(m.exact ? tr('exact', 'exakt') : tr('Mesh', 'Netz'))].join(split));
+      lines.push([String(i + 1), cell(nameOf(m)), cell(parts), cell(say(r.label)), value, cell(unitOf(r.quantity, u)), cell(m.exact ? tr('exact', 'exakt') : tr('Mesh', 'Netz'))].join(split));
     }
   });
   marks.forEach((m, i) => {

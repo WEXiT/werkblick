@@ -77,7 +77,8 @@ kbd { margin-left: auto; font: inherit; font-size: 12px; color: var(--soft); }
 .actions button { padding: 4px; color: var(--soft); }
 .actions svg.lucide { width: 16px; height: 16px; }
 .tree { grid-area: tree; border-right: 1px solid var(--line); padding: 6px 0 0; }
-.tree h2, .tree > input, .tree .note { margin-inline: 10px; }
+.tree h2, .tree > input, .tree .note, .tree .all { margin-inline: 10px; }
+.tree .all { justify-content: center; border-color: var(--line); margin-top: 6px; }
 input[type='search'], input[type='number'], select { background: var(--bg); border: 1px solid var(--line); border-radius: 2px; padding: 4px 7px; min-width: 0; }
 .rows { flex: 1; overflow: auto; margin-top: 6px; }
 .rows > div { position: relative; }

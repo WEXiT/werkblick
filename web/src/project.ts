@@ -51,7 +51,8 @@ export async function saveProject() {
   s.toast(tr(`“${name}” saved (${(blob.size / 1e6).toLocaleString(locale(), { maximumSignificantDigits: 2 })} MB).`, `„${name}“ gespeichert (${(blob.size / 1e6).toLocaleString(locale(), { maximumSignificantDigits: 2 })} MB).`));
 }
 
-export async function openProject(file: File) {
+/** Whether the file has been opened. */
+export async function openProject(file: File): Promise<boolean> {
   let found: Map<string, Uint8Array<ArrayBuffer>>, head: { version: number; format: string; files: { id: string; name: string; path: string; shape: string }[] }, json: string;
   try {
     found = await unzip(file);
@@ -62,14 +63,14 @@ export async function openProject(file: File) {
     throw new Error(tr(`${file.name}: The file is damaged or not a Werkblick file.`, `${file.name}: Die Datei ist beschädigt oder keine Werkblick-Datei.`));
   }
   if (head.version > VERSION) throw new Error(tr(`${file.name}: the file comes from a newer version of Werkblick. Please reload the page.`, `${file.name}: Die Datei stammt aus einer neueren Version von Werkblick. Bitte die Seite neu laden.`));
-  if (s.unsaved() && !confirm(tr('The open models will be closed. Measurements and colours that have not been saved will be lost. Continue?', 'Die geöffneten Modelle werden geschlossen. Nicht gespeicherte Maße und Farben gehen verloren. Fortfahren?'))) return;
+  if (s.unsaved() && !confirm(tr('The open models will be closed. Measurements and colours that have not been saved will be lost. Continue?', 'Die geöffneten Modelle werden geschlossen. Nicht gespeicherte Maße und Farben gehen verloren. Fortfahren?'))) return false;
   for (const d of s.useStore.getState().docs) s.closeDoc(d.id);
 
   const { jobs } = await api.import(head.files.map((f) => new File([found.get(f.path)!], f.name)));
   if (jobs.length !== head.files.length) throw new Error(tr(`${file.name}: one of the models cannot be read.`, `${file.name}: Eines der Modelle kann nicht gelesen werden.`));
   const ids = await Promise.all(jobs.map(s.follow));
   const viewer = s.getViewer();
-  if (!viewer || ids.some((id) => !id)) return; // reported or cancelled
+  if (!viewer || ids.some((id) => !id)) return false; // reported or cancelled
 
   s.useStore.setState((x) => ({ docs: [...x.docs].sort((a, b) => ids.indexOf(a.id) - ids.indexOf(b.id)) }));
   // Documents may be known by other names this time.
@@ -100,7 +101,9 @@ export async function openProject(file: File) {
   for (const [k, v] of data.offsets) offsets.set(k, v);
   s.restore({ ...work, tags: mine, views: data.views.map((v: { pose: Parameters<typeof pose>[0] }) => ({ ...v, pose: pose(v.pose) })), staging: work.decals.length > 0 || work.materials.size > 0 }, { grain: 1, room: 'none', base: 0, technical: data.settings.mode !== 'real' && work.materials.size > 0, ...data.settings });
   viewer.goTo(pose(data.pose));
-  // Files from the time before there were two languages contain German labels only.
-  const old = work.measurements.filter((m) => m.variants.some((v) => typeof v.name === 'string') || m.rows.some((r) => typeof r.label === 'string' && /[a-z]/i.test(r.label.slice(1))));
+  // Files from the time before there were two languages contain German labels only. Up to version
+  // 1.1 the user's names took the place of the title, which is always in two languages by itself.
+  const old = work.measurements.filter((m) => (typeof m.title === 'string' && !m.name) || m.variants.some((v) => typeof v.name === 'string') || m.rows.some((r) => typeof r.label === 'string' && /[a-z]/i.test(r.label.slice(1))));
   if (old.length) await s.remeasure(old.map((m) => m.id));
+  return true;
 }

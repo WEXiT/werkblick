@@ -4,7 +4,7 @@ import { api, host } from '#backend';
 import type { Properties, Vec3 } from './api';
 import { format, type Quantity } from './format';
 import { DENSITIES, lookName } from './materials';
-import { mainText } from './measure';
+import { mainText, nameOf } from './measure';
 import { clipText, Pdf, textWidth, wrapText, type Ink } from './pdf';
 import * as s from './state';
 import type { StandardView } from './viewer/camera';
@@ -89,7 +89,7 @@ export async function makeSheet({ title, number, remark }: SheetText) {
   if (looks.length) rows.push([tr('Finish', 'Ausführung'), looks.join(', ')]);
   if (nodes.length > 1) rows.push([tr('Parts', 'Bauteile'), String(nodes.length)]);
   rows.push([tr('File', 'Datei'), docs.map((d) => d.scene.name).join(', ')]);
-  const list = sheet.measures ? measurements.filter((m) => !m.hidden || m.id === active).map((m): [string, string] => [say(m.title), m.text ? inside(m.anchor, frame).map(len).join(' / ') : mainText(m, u)]) : [];
+  const list = sheet.measures ? measurements.filter((m) => !m.hidden || m.id === active).map((m): [string, string] => [nameOf(m), m.text ? inside(m.anchor, frame).map(len).join(' / ') : mainText(m, u)]) : [];
 
   const half = (WIDTH - 8) / 2, STEP = 5.6;
   const table = (head: string, items: [string, string][], x: number, w: number, top: number) => {

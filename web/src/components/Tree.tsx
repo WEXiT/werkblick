@@ -67,6 +67,7 @@ export function Tree({ onOpen }: { onOpen(): void }) {
     <aside className="panel tree" aria-label={tr('Model tree', 'Modellbaum')}>
       <h2>{tr('Model', 'Modell')}</h2>
       {docs.length > 0 && <input type="search" placeholder={tr('Search part', 'Bauteil suchen')} aria-label={tr('Search part', 'Bauteil suchen')} value={query} onChange={(e) => setQuery(e.target.value)} />}
+      {docs.length > 0 && <button className="all" onClick={s.closeAll}><X />{docs.length > 1 ? tr('Close all models', 'Alle Modelle schließen') : tr('Close model', 'Modell schließen')}</button>}
       <div className="rows" ref={list} onScroll={(e) => setScroll(e.currentTarget.scrollTop)} role="tree">
         <div style={{ height: rows.length * ROW }}>
           {rows.slice(first, last).map((r, k) => {

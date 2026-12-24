@@ -89,7 +89,7 @@ pub fn build_part(soup: &Soup) -> Option<Part> {
         .iter()
         .map(|t| (pts[t[1] as usize] - pts[t[0] as usize]).cross(pts[t[2] as usize] - pts[t[0] as usize]))
         .collect();
-    let normal: Vec<DVec3> = raw_normal.iter().map(|n| n.normalize_or_zero()).collect();
+    let mut normal: Vec<DVec3> = raw_normal.iter().map(|n| n.normalize_or_zero()).collect();
     let area: Vec<f64> = raw_normal.iter().map(|n| n.length() * 0.5).collect();
 
     // --- adjacency over manifold edges
@@ -106,46 +106,71 @@ pub fn build_part(soup: &Soup) -> Option<Part> {
     }
     let mut links: Vec<(u32, u32)> = edges.values().filter(|e| e[2] == 2).map(|e| (e[0], e[1])).collect();
     links.sort_unstable();
+    let given = normal.clone();
+    let needles = level_needles(&tris, &pts, &edges, &area, &mut normal, 3e-6 * diag);
     let same_color = |a: u32, b: u32| colors.is_empty() || colors[a as usize] == colors[b as usize];
 
     // --- coplanar clusters; colours do not matter for the shape of a surface
-    let mut flat = Dsu::new(n);
     let cos_flat = 0.2f64.to_radians().cos();
-    let sliver = |i: u32| normal[i as usize] == DVec3::ZERO;
-    for &(a, b) in &links {
-        if sliver(a) || sliver(b) || normal[a as usize].dot(normal[b as usize]) > cos_flat {
-            flat.join(a, b);
+    let cluster = |normal: &[DVec3]| {
+        let mut flat = Dsu::new(n);
+        let sliver = |i: u32| normal[i as usize] == DVec3::ZERO;
+        for &(a, b) in &links {
+            if sliver(a) || sliver(b) || normal[a as usize].dot(normal[b as usize]) > cos_flat {
+                flat.join(a, b);
+            }
         }
-    }
-    let mut flat_area = vec![0.0; n];
-    for i in 0..n as u32 {
-        flat_area[flat.find(i) as usize] += area[i as usize];
-    }
+        flat
+    };
+    let cos_smooth = SMOOTH.to_radians().cos();
+    let smooth = |normal: &[DVec3], a: u32, b: u32| {
+        let (p, q) = (normal[a as usize], normal[b as usize]);
+        p == DVec3::ZERO || q == DVec3::ZERO || p.dot(q) > cos_smooth
+    };
     // A cluster is a genuine plane if it dwarfs its smoothly attached
     // neighbours; otherwise it is one facet of a curved surface.
-    let cos_smooth = SMOOTH.to_radians().cos();
-    let smooth = |a: u32, b: u32| sliver(a) || sliver(b) || normal[a as usize].dot(normal[b as usize]) > cos_smooth;
-    let mut around: HashMap<u32, (f64, u32)> = HashMap::new();
-    for &(a, b) in &links {
-        let (fa, fb) = (flat.find(a), flat.find(b));
-        if fa != fb && smooth(a, b) {
-            for (x, y) in [(fa, fb), (fb, fa)] {
-                let e = around.entry(x).or_default();
-                e.0 += flat_area[y as usize];
-                e.1 += 1;
+    let planes = |normal: &[DVec3], flat: &mut Dsu| -> Vec<bool> {
+        let mut flat_area = vec![0.0; n];
+        for i in 0..n as u32 {
+            flat_area[flat.find(i) as usize] += area[i as usize];
+        }
+        let mut around: HashMap<u32, (f64, u32)> = HashMap::new();
+        for &(a, b) in &links {
+            let (fa, fb) = (flat.find(a), flat.find(b));
+            if fa != fb && smooth(normal, a, b) {
+                for (x, y) in [(fa, fb), (fb, fa)] {
+                    let e = around.entry(x).or_default();
+                    e.0 += flat_area[y as usize];
+                    e.1 += 1;
+                }
             }
+        }
+        (0..n as u32)
+            .map(|i| {
+                let f = flat.find(i);
+                around.get(&f).map_or(true, |(sum, cnt)| flat_area[f as usize] > 5.0 * sum / *cnt as f64)
+            })
+            .collect()
+    };
+    let mut flat = cluster(&normal);
+    let mut genuine = planes(&normal, &mut flat);
+    if needles {
+        // Needles also part surfaces that only seem to be one now that they
+        // are levelled: a plane most of which was one before remains one.
+        let given: Vec<DVec3> = (0..n).map(|i| if given[i] == DVec3::ZERO { normal[i] } else { given[i] }).collect();
+        let before = planes(&given, &mut cluster(&given));
+        let mut share: HashMap<u32, f64> = HashMap::new();
+        for i in 0..n as u32 {
+            *share.entry(flat.find(i)).or_default() += if before[i as usize] { area[i as usize] } else { -area[i as usize] };
+        }
+        for i in 0..n as u32 {
+            genuine[i as usize] |= share[&flat.find(i)] > 0.0;
         }
     }
     let mut region = Dsu::new(n);
-    let genuine: Vec<bool> = (0..n as u32)
-        .map(|i| {
-            let f = flat.find(i);
-            around.get(&f).map_or(true, |(sum, cnt)| flat_area[f as usize] > 5.0 * sum / *cnt as f64)
-        })
-        .collect();
     for &(a, b) in &links {
         let same_flat = flat.find(a) == flat.find(b);
-        if same_color(a, b) && (same_flat || (smooth(a, b) && !genuine[a as usize] && !genuine[b as usize])) {
+        if same_color(a, b) && (same_flat || (smooth(&normal, a, b) && !genuine[a as usize] && !genuine[b as usize])) {
             region.join(a, b);
         }
     }
@@ -202,6 +227,66 @@ pub fn build_part(soup: &Soup) -> Option<Part> {
 
     build_edges(&mut raw, &edges, &face_of, faces, &pts, diag);
     Some(Part::build(raw))
+}
+
+/// Triangles thinner than the rounding of the file's coordinates: their corners
+/// lie on a line, so that they face anywhere, even backwards, and would join
+/// or tear the faces around them. They take over the normal of the surface
+/// they lie on, which is the one beyond their longest side. Returns whether
+/// there were any.
+fn level_needles(tris: &[[u32; 3]], pts: &[DVec3], edges: &HashMap<(u32, u32), [u32; 3]>, area: &[f64], normal: &mut [DVec3], noise: f64) -> bool {
+    /// Sides of a triangle, longest first
+    fn sides(t: &[u32; 3], pts: &[DVec3]) -> [(f64, u32, u32); 3] {
+        let mut s = [0, 1, 2].map(|k| {
+            let (a, b) = (t[k], t[(k + 1) % 3]);
+            (pts[a as usize].distance(pts[b as usize]), a.min(b), a.max(b))
+        });
+        s.sort_by(|x, y| y.0.total_cmp(&x.0).then((x.1, x.2).cmp(&(y.1, y.2))));
+        s
+    }
+    let needle: Vec<bool> = tris
+        .iter()
+        .zip(area)
+        .map(|(t, a)| {
+            let longest = sides(t, pts)[0].0;
+            let altitude = 2.0 * a / longest.max(1e-300);
+            altitude < noise && altitude < 0.01 * longest
+        })
+        .collect();
+    let beyond = |i: u32, side: usize| {
+        let (_, a, b) = sides(&tris[i as usize], pts)[side];
+        edges.get(&(a, b)).filter(|e| e[2] == 2).map(|e| if e[0] == i { e[1] } else { e[0] })
+    };
+    let original = normal.to_vec();
+    let mut any = false;
+    for i in (0..tris.len() as u32).filter(|&i| needle[i as usize]) {
+        let own = original[i as usize];
+        // Needles often lie side by side: on to the first real triangle.
+        let mut path = vec![i];
+        let mut found = None;
+        while let Some(next) = beyond(path[path.len() - 1], 0) {
+            if !needle[next as usize] {
+                found = Some(next);
+                break;
+            }
+            if path.contains(&next) {
+                break;
+            }
+            path.push(next);
+        }
+        // Two needles sharing their longest side are a narrow strip, which may
+        // well be a surface of its own unless it is folded back or has no area.
+        if found.is_none() {
+            found = path.iter().flat_map(|&n| [beyond(n, 1), beyond(n, 2)]).flatten().find(|&n| {
+                !needle[n as usize] && (own == DVec3::ZERO || own.dot(original[n as usize]) < -0.9)
+            });
+        }
+        if let Some(n) = found {
+            normal[i as usize] = original[n as usize];
+            any = true;
+        }
+    }
+    any
 }
 
 struct Mesh<'a> {
@@ -1019,6 +1104,34 @@ mod tests {
         assert!(m.closed && (m.volume - 6.0).abs() < 1e-5 && (m.area - 22.0).abs() < 1e-5);
         // I_xx = m/12 (b² + c²)
         assert!((m.inertia[0] - 6.0 / 12.0 * 13.0).abs() < 1e-4);
+    }
+
+    /// Rounded coordinates turn thin triangles at a rim over or leave them
+    /// without area. The plate is still one plane on either side.
+    #[test]
+    fn needles_neither_tear_nor_join_faces() {
+        // Points along one side of a 100 × 60 × 2 plate, slightly off the line
+        for off in [[0.0, 0.0, 0.0], [3e-5, -3e-5, 0.0], [-3e-5, 3e-5, 3e-5]] {
+            let mut rim = vec![[0.0, 0.0]];
+            rim.extend(off.iter().enumerate().map(|(i, d)| [25.0 * (i + 1) as f64, *d]));
+            rim.extend([[100.0, 0.0], [100.0, 60.0], [0.0, 60.0]]);
+            let p = |i: usize, z: f64| DVec3::new(rim[i % rim.len()][0], rim[i % rim.len()][1], z);
+            // All points of the side hang on needles between its two ends.
+            let cap = [[0, 4, 5], [0, 5, 6], [0, 1, 4], [1, 2, 4], [2, 3, 4]];
+            let mut t = Vec::new();
+            for [a, b, c] in cap {
+                t.push([p(a, 2.0), p(b, 2.0), p(c, 2.0)]);
+                t.push([p(a, 0.0), p(c, 0.0), p(b, 0.0)]);
+            }
+            for i in 0..rim.len() {
+                t.push([p(i, 0.0), p(i + 1, 0.0), p(i + 1, 2.0)]);
+                t.push([p(i, 0.0), p(i + 1, 2.0), p(i, 2.0)]);
+            }
+            let part = build_part(&soup(t)).unwrap();
+            assert!(part.mesh_faces.iter().all(|f| f.geometry == Geometry::Plane), "{off:?}");
+            let caps = part.mesh_faces.iter().filter(|f| f.direction.unwrap().z.abs() > 0.99).count();
+            assert_eq!((caps, part.face_count()), (2, 6), "{off:?}");
+        }
     }
 
     #[test]

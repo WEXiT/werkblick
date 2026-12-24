@@ -3,7 +3,7 @@
 
 import type { Pick, Vec3 } from './api';
 import { offsets } from './labels';
-import { drawing, shownText, type Measurement } from './measure';
+import { drawing, labelText, type Measurement } from './measure';
 import type { useStore } from './state';
 import { keyOf } from './viewer/model';
 import type { Viewer } from './viewer/viewer';
@@ -25,7 +25,7 @@ export function notes({ measurements, marks, memos, editing, tags, active, setti
   return [
     ...measurements.filter((m) => isShown(m, active)).map((m) => {
       const { anchor, arc, lines: [first] } = drawing(m, settings);
-      return { id: m.id, kind: 'measurement' as const, anchor, text: shownText(m, settings, frame), from: arc?.center, beside: first?.length === 2 ? first as [Vec3, Vec3] : undefined };
+      return { id: m.id, kind: 'measurement' as const, anchor, text: labelText(m, settings, frame), from: arc?.center, beside: first?.length === 2 ? first as [Vec3, Vec3] : undefined };
     }),
     ...marks.flatMap((m): Note[] => {
       const t = byId.get(m.tag), own = m.text ?? '';

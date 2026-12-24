@@ -2,12 +2,15 @@ import * as THREE from 'three';
 import { ROOMS, type RoomId } from '../materials';
 import { light, setReal, shading, SKY } from './materials';
 
-// The room a part can be shown in: a floor and four walls, seen from inside only,
-// so that the walls in front never hide the part. All sizes go with the part.
+// The room a part can be shown in: a floor and four walls with the part in the middle. They
+// are seen from inside only, so that the walls in front never hide the part, and turning the
+// view shows one after the other. All sizes go with the part.
 
-/** Distance of the walls from the middle and their height, in radii of the part. Floor and walls go on
- *  to `FAR`: past the corners they lie behind other walls, in front no wall is drawn. */
-const HALF = 1.9, HIGH = 6.5, FAR = 12;
+/** Distance of the walls from the middle and their height, in radii of the part. Close to the part the
+ *  room goes on to `FAR` where its walls towards the viewer are missing, so that no gap shows there. */
+const HALF = 2.4, HIGH = 3.6, FAR = 12;
+/** Height of the view, in radii of the part, from which on the room is seen as a whole, and where that is complete */
+const WHOLE = [4.4, 6] as const;
 /** Light the floors send back */
 const GLOW = ['#000', '#dcdee0', '#9b9c9b', '#b08a63', '#4a4e54'];
 /** What the part stands on: bottom, top, front, back, left, right */
@@ -34,6 +37,14 @@ export class Room {
     const g = new THREE.BufferGeometry().setAttribute('position', new THREE.Float32BufferAttribute(position, 3)).setAttribute('normal', new THREE.Float32BufferAttribute(normal, 3));
     this.mesh = new THREE.Mesh(g, material());
     this.mesh.frustumCulled = this.mesh.visible = false;
+    const at = new THREE.Vector3();
+    this.mesh.onBeforeRender = (_r, _s, camera) => {
+      const c = camera as THREE.OrthographicCamera | THREE.PerspectiveCamera;
+      const seen = c instanceof THREE.PerspectiveCamera
+        ? 2 * at.setFromMatrixPosition(c.matrixWorld).distanceTo(this.mesh.position) * Math.tan(THREE.MathUtils.degToRad(c.fov / 2)) / c.zoom
+        : (c.top - c.bottom) / c.zoom;
+      this.mesh.material.uniforms.uMore.value = 1 - THREE.MathUtils.smoothstep(seen / this.mesh.scale.x, ...WHOLE);
+    };
   }
 
   /** Puts the room around the parts in `box`; `base` is the number of the side they stand on. */
@@ -63,7 +74,7 @@ export class Room {
 
 function material() {
   return new THREE.ShaderMaterial({
-    uniforms: { ...light, uStyle: { value: 1 } },
+    uniforms: { ...light, uStyle: { value: 1 }, uMore: { value: 1 } },
     polygonOffset: true, polygonOffsetFactor: 4, polygonOffsetUnits: 4,
     vertexShader: /* glsl */ `
       varying vec3 vNormal, vWorld, vView, vRoom, vSide;
@@ -78,7 +89,14 @@ function material() {
         vRoom = position; vSide = normal; vWorld = world.xyz;
         vNormal = normalMatrix * normal;
         vView = (viewMatrix * world).xyz;
-        vFront = sign((transpose(mat3(modelMatrix)) * (cameraPosition - modelMatrix[3].xyz)).xy);
+        // Walls the viewer looks at from behind are missing.
+        if (isOrthographic) {
+          vec2 to = normalize(transpose(mat3(modelMatrix)) * vec3(viewMatrix[0].z, viewMatrix[1].z, viewMatrix[2].z)).xy;
+          vFront = sign(to) * step(1e-4, abs(to));
+        } else {
+          vec2 to = (inverse(modelMatrix) * vec4(cameraPosition, 1.0)).xy;
+          vFront = sign(to) * step(${HALF.toFixed(1)}, abs(to));
+        }
         #ifdef REAL
           vLocal = position; vOwnNormal = normal; vFrame = mat3(1.0); vLook = vGrain = 0.0;
         #endif
@@ -86,8 +104,10 @@ function material() {
       }`,
     fragmentShader: /* glsl */ `
       uniform int uStyle;
+      /** How much there is of the room beyond its missing walls */
+      uniform float uMore;
       varying vec3 vNormal, vWorld, vView, vRoom, vSide;
-      /** Side of the room the viewer is on */
+      /** Sides on which the viewer is outside the room: 1, -1 or 0 for neither */
       flat varying vec2 vFront;
       #ifdef REAL
         ${shading}
@@ -123,6 +143,8 @@ function material() {
       float fine(vec2 p) { return 1.0 - smoothstep(0.4, 1.2, length(fwidth(p))); }
       void main() {
         bool ground = vSide.z > 0.5;
+        vec2 past = step(${(HALF + 1e-3).toFixed(4)}, abs(vRoom.xy));
+        if (past.x + past.y > 0.0 && (dot(past, abs(sign(vRoom.xy) - vFront)) > 0.0 || uMore <= fract(52.9829 * fract(dot(gl_FragCoord.xy, vec2(0.06711, 0.00584)))))) discard;
         vec2 p = ground ? vRoom.xy : vec2(abs(vSide.x) > 0.5 ? vRoom.y : vRoom.x, vRoom.z);
         vec3 color; float gloss = 0.0, rough = 0.6;
         if (uStyle == 1) {
@@ -130,7 +152,7 @@ function material() {
           gloss = ground ? 0.5 : 0.0; rough = 0.3;
         } else if (uStyle == 2) {
           if (ground) {
-            color = vec3(0.6, 0.605, 0.6) * (0.88 + 0.24 * cloud(p * 1.4)) * (0.95 + 0.1 * mix(0.5, soft(p * 38.0), fine(p * 38.0)));
+            color = vec3(0.6, 0.605, 0.6) * (0.88 + 0.24 * cloud(p * 1.4)) * (0.95 + 0.1 * mix(0.5, soft(mat2(0.8, 0.6, -0.6, 0.8) * p * 31.0) * 0.55 + soft(mat2(0.6, -0.8, 0.8, 0.6) * p * 67.0) * 0.45, fine(p * 45.0)));
             vec2 slab = abs(fract(p / 2.5) - 0.5) * 2.5 - 1.25;
             color *= 1.0 - 0.45 * max(joint(slab.x, 0.012), joint(slab.y, 0.012));
             gloss = 0.35; rough = 0.45;
@@ -163,15 +185,18 @@ function material() {
           }
         }
         // Corners get less light.
-        vec2 wall = max(vec2(0.0), ${HALF.toFixed(1)} + vFront * vRoom.xy);
+        vec2 side = sign(vRoom.xy) + step(vRoom.xy, vec2(0.0)) * step(0.0, vRoom.xy), wall = max(vec2(0.0), ${HALF.toFixed(1)} - abs(vRoom.xy));
+        // No corner where the wall is missing and the room goes on
+        wall += 20.0 * uMore * (1.0 - min(vec2(1.0), abs(side - vFront)));
         float open = 1.0 - 0.3 * exp(-2.5 * (ground ? min(wall.x, wall.y) : min(vRoom.z, abs(vSide.x) > 0.5 ? wall.y : wall.x)));
         #ifdef REAL
           vec3 eye = isOrthographic ? normalize(vec3(-vView.xy * uSpread, 1.0)) : normalize(-vView), n = normalize(vNormal), base = linear(color) * 0.82;
           vec3 worldN = normalize(n * mat3(viewMatrix));
           float sun = lit(uKeyMap, uKeyMatrix, worldN, uBias.x, uKeyBlur * 1.5);
           // Only what the part takes away is sampled: free areas stay calm while the view moves.
-          if (uDome.w > 0.5) open -= 4.0 * max(dot(n, uDome.xyz), 0.0) * (1.0 - lit(uDomeMap, uDomeMatrix, worldN, uBias.y, 0.004));
-          else if (uDome.w < -0.5) open -= hidden(worldN, uBias.y, 0.035);
+          // On walls, which the part never touches, the single shadows would only show as blotches.
+          if (ground && uDome.w > 0.5) open -= 4.0 * max(dot(n, uDome.xyz), 0.0) * (1.0 - lit(uDomeMap, uDomeMatrix, worldN, uBias.y, 0.004));
+          else if (ground && uDome.w < -0.5) open -= hidden(worldN, uBias.y, 0.035);
           vec3 around = env(n, 1.0);
           // Walls get the light the rest of the room sends back, which has no colour of its own.
           if (!ground) around = mix(around, vec3(dot(around, vec3(0.2126, 0.7152, 0.0722))), 0.8) * 1.5;

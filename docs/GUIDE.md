@@ -8,10 +8,12 @@ The live version runs without installation: <https://wexit.github.io/werkblick/>
 
 The interface is in English or German. The flag at the top right switches between them.
 
+**Open demo model** on the start page loads a finished example with measurements, an angle, notes, colours and materials.
+
 ## On your own webspace
 
 1. Download the file `werkblick-browser-….zip` of the [latest version](https://github.com/WEXiT/werkblick/releases/latest) and unpack it. If you build it yourself, the same files are in `dist\Browser`.
-2. Upload the **contents** to a folder on your webspace with an FTP program, for example `werkblick`. Keep the subfolders `assets` and `favicons`.
+2. Upload the **contents** to a folder on your webspace with an FTP program, for example `werkblick`. Keep the subfolders `assets`, `demo` and `favicons`.
 3. Open the address, for example `https://your-domain.com/werkblick/`.
 
 PHP and a database are not needed. Double-clicking `index.html` is not enough, the page has to come from a web server.
@@ -54,6 +56,8 @@ Straight edges and arcs that run smoothly into each other are measured one by on
 **Distance in X, Y or Z only:** if the distance is slanted, the list on the right also offers “Only in X”, “Only in Y” and “Only in Z”.
 
 **Delete a measurement:** right-click it in the model or in the list, then “Delete”. Or click it and press Del.
+
+**Name a measurement:** enter a name in the list on the right, or right-click the label and choose **Give it a name**. The name appears in the model in front of the value, in the table and in the data sheet.
 
 **Move a measurement:** drag its label with the mouse.
 
@@ -147,7 +151,7 @@ Tags are kept in the browser. Everything else is lost on closing unless you save
 
 On a touchscreen: one finger turns, two fingers zoom and move.
 
-The question mark at the top right shows mouse and keys at a glance. A click on the logo opens the start page; your model stays open behind it.
+The question mark at the top right shows mouse and keys at a glance. A click on the logo opens the start page; your model stays open behind it. **Close all models** on the left closes everything at once and asks first if something has not been saved.
 
 ## Moving and turning parts
 
@@ -182,7 +186,7 @@ The button **Present** opens everything on the right that makes the part look go
 
 **Surface:** polished, fine or coarse eroded, leather grain, brushed, ribbed or 3D print, for every material. “Size” makes the pattern finer or coarser. This is only a look, geometry and measurements stay the same.
 
-**Room:** white, workshop, wooden floor or dark puts the part on a floor. “Stands on” decides which side is at the bottom.
+**Room:** white, workshop, wooden floor or dark puts the part in the middle of a room with four walls. The walls in front are left out, so the part is never hidden and the other walls appear as you turn. “Stands on” decides which side is at the bottom.
 
 **Light:** photo studio, daylight, dark or warm room, with a slider for turning the light. Once the picture is still, it becomes a little finer.
 

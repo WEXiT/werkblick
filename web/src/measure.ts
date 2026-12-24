@@ -18,6 +18,8 @@ interface Shape { lines: Vec3[][]; anchor: Vec3; guides?: Vec3[][]; arc?: Arc }
 export interface Variant extends Shape { name: Text; value: number; /** Follows one coordinate axis only */ axis?: boolean; /** What belongs to this way only */ points?: Vec3[]; rows?: Row[] }
 export interface Measurement {
   id: string; tool: Tool; title: Text; exact: boolean;
+  /** Given by the user; also shown in the model. May be blank while it is being written. */
+  name?: Text;
   /** With `radius` set, the user's choice of Ø or R decides about the value. */
   main: { prefix: Text; value: number; quantity: Quantity; radius?: number };
   /** Second line in lists, such as the depth of a bore */
@@ -36,6 +38,9 @@ export interface Measurement {
   nodes?: NodeRef[];
 }
 
+/** The user's name for it, or else what was measured */
+export const nameOf = (m: Measurement): string => (m.name && say(m.name).trim()) || say(m.title);
+
 export function mainText(m: Measurement, u: Units): string {
   const { prefix, value, quantity, radius } = m.main;
   if (radius === undefined) return say(prefix) + format(value, quantity, u);
@@ -52,6 +57,8 @@ export function drawing(m: Measurement, u: Units): Pick3 {
 type Pick3 = { lines: Vec3[][]; points: Vec3[]; guides?: Vec3[][]; arc?: Arc; anchor: Vec3 };
 
 /** Coordinates, for points, or the value */
+/** What stands at a measurement in the model */
+export const labelText = (m: Measurement, u: Units, f: Frame): string => [m.name ? say(m.name).trim() : '', shownText(m, u, f)].filter(Boolean).join(' ');
 export const shownText = (m: Measurement, u: Units, f: Frame): string => (m.text ? formatPoint(inside(m.anchor, f), u) : mainText(m, u));
 
 export const TOOLS: Record<Exclude<Tool, 'select'>, { name: Text; hint: Text[]; filters: PickFilter[]; key: string; picks: number }> = {

@@ -10,7 +10,7 @@ import { Colors } from './Colors';
 import { Lasso } from './Lasso';
 import { MoveBar } from './MoveBar';
 import { KEEP, lookName } from '../materials';
-import { drawing, preview, shownText, TOOLS, type Measurement } from '../measure';
+import { drawing, nameOf, preview, shownText, TOOLS, type Measurement } from '../measure';
 import * as s from '../state';
 import { arcPoints } from '../viewer/dimension';
 import { keyOf } from '../viewer/model';
@@ -161,14 +161,14 @@ export function Viewport({ onOpen, formats }: { onOpen(): void; formats: Info['f
         <p>{tr('Measure CAD and 3D files in the browser. Your model is still open.', 'CAD- und 3D-Dateien im Browser messen. Dein Modell ist noch geöffnet.')}</p>
         <p className="note ellipsis">{docs.map((d) => d.scene.name).join(', ')}</p>
         <button className="primary" autoFocus onClick={() => s.useStore.setState({ home: false })}>{tr('Back to the model', 'Zurück zum Modell')}</button>
-        <div className="buttons"><button onClick={onOpen}>{tr('Open another file as well', 'Weitere Datei dazu öffnen')}</button><button onClick={s.closeAll}>{tr('Close all files', 'Alle Dateien schließen')}</button></div>
+        <div className="buttons"><button onClick={onOpen}>{tr('Open another file as well', 'Weitere Datei dazu öffnen')}</button>{api.source && <button onClick={() => { void s.openDemo(); }}>{tr('Open demo model', 'Demo-Modell öffnen')}</button>}<button onClick={s.closeAll}>{tr('Close all files', 'Alle Dateien schließen')}</button></div>
       </div>}
 
       {!docs.length && !working && !error && <div className="empty">
         <div className="mark"><Logo /></div>
         <h1>{tr('Open a part and measure it', 'Bauteil öffnen und messen')}</h1>
         <p>{say(host.accepts)}{tr(': drop it here or choose it.', ' hierher ziehen oder auswählen.')}</p>
-        <button className="primary" onClick={onOpen}>{tr('Choose file', 'Datei auswählen')}</button>
+        <div className="buttons"><button className="primary" onClick={onOpen}>{tr('Choose file', 'Datei auswählen')}</button>{api.source && <button title={tr('A finished example with measurements, colours and materials', 'Ein fertiges Beispiel mit Maßen, Farben und Materialien')} onClick={() => void s.openDemo()}>{tr('Open demo model', 'Demo-Modell öffnen')}</button>}</div>
         <ol className="start">
           <li><FileUp /><b>{tr('Open', 'Öffnen')}</b>{tr('Choose a file', 'Datei auswählen')}</li>
           <li><Ruler /><b>{tr('Choose a tool', 'Werkzeug wählen')}</b>{tr('For example Distance', 'Zum Beispiel Abstand')}</li>
@@ -286,12 +286,15 @@ function lineAt(clientX: number, clientY: number): string | undefined {
 
 function MeasureMenu({ id, x, y }: { id: string; x: number; y: number }) {
   const { measurements, settings, active, frame } = s.useStore();
-  const m = measurements.find((q) => q.id === id);
+  const m = measurements.find((q) => q.id === id), [naming, setNaming] = useState(false);
   if (!m) return null;
   const item = (text: string, run: () => void) => <button role="menuitem" onClick={() => { run(); s.openMenu(null); }}>{text}</button>;
   return (
     <Popup x={x} y={y}>
-      <p className="note ellipsis">{say(m.title)}: {shownText(m, settings, frame)}</p>
+      <p className="note ellipsis">{nameOf(m)}: {shownText(m, settings, frame)}</p>
+      {naming
+        ? <input className="rename" autoFocus aria-label={tr('Name', 'Name')} placeholder={tr('Enter a name', 'Namen eingeben')} maxLength={60} value={m.name ? say(m.name) : ''} onChange={(e) => s.patchMeasurement(id, { name: e.target.value })} onKeyDown={(e) => { e.stopPropagation(); if (e.key === 'Enter' || e.key === 'Escape') s.openMenu(null); }} />
+        : <button role="menuitem" onClick={() => setNaming(true)}>{m.name ? tr('Rename', 'Umbenennen') : tr('Give it a name', 'Namen geben')}</button>}
       {item(tr('Delete', 'Löschen'), () => s.removeMeasurement(id))}
       {item(isShown(m, active) ? tr('Hide', 'Ausblenden') : tr('Show', 'Einblenden'), () => s.patchMeasurement(id, { hidden: isShown(m, active) }))}
       {m.tool === 'element' && item(tr('Measure distance from here', 'Abstand von hier messen'), () => s.measureFrom(m.picks[0]))}

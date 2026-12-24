@@ -316,10 +316,12 @@ export class Viewer {
     if (this.look) this.room.set(this.look.room, this.look.base, this.box(this.leaves().filter((l) => !l.hidden)), this.mode === 'real');
   }
 
-  /** Looks into the room from slightly above, with a level horizon. */
+  /** Looks into the room from the present side with a level horizon, so low that the walls behind the part can be seen. */
   settle() {
-    const { up, mesh } = this.room, dir = this.rig.direction, down = -dir.dot(up);
-    this.fit(undefined, down > 0.1 && down < 0.95 ? lookAlong(dir, up) : mesh.quaternion.clone().multiply(VIEWS.iso));
+    const { up, mesh } = this.room, dir = this.rig.direction, level = dir.clone().projectOnPlane(up);
+    if (level.length() < 0.2) level.copy(new THREE.Vector3(0, 0, -1).applyQuaternion(mesh.quaternion.clone().multiply(VIEWS.iso))).projectOnPlane(up);
+    const down = THREE.MathUtils.clamp(-dir.dot(up), 0.2, 0.32);
+    this.fit(undefined, lookAlong(level.normalize().multiplyScalar(Math.sqrt(1 - down * down)).addScaledVector(up, -down), up));
   }
 
   private lightUp() {

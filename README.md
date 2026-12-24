@@ -17,17 +17,17 @@ WERKBLICK is a CAD viewer for everyone who wants to look at a part and measure i
 
 For STEP, IGES and BREP, the CAD kernel Open CASCADE calculates with the exact geometry. In meshes such as STL and 3MF, WERKBLICK recognises holes, cylinders and flat faces and measures them.
 
-The interface is available in English and German.
+The interface is available in English and German. **Open demo model** on the start page shows a finished example.
 
 ## Features
 
-- **Measure:** holes, lengths, distances, angles, wall thickness between two faces, overall size, volume, surface area, centre of mass and mass
+- **Measure:** holes, lengths, distances, angles, wall thickness between two faces, overall size, volume, surface area, centre of mass and mass; measurements can be given names
 - **Coordinate systems:** set your own from plane, line and point (3-2-1), three planes, two lines, points or holes; all coordinates follow
 - **Centre finder:** shows the middle of a part, its centre of mass and the centre of a hole
 - **View:** sections, hiding parts, aligning the view to a face or edge
 - **Move:** load several files, move and turn parts
 - **Annotate:** mark and colour faces, notes, your own logos and texts on the part
-- **Present:** realistic materials, light and rooms, presentation mode
+- **Present:** realistic materials, light and rooms with four walls, presentation mode
 - **Export:** photo with a transparent background, 360° video, data sheet as PDF
 
 ## File formats
