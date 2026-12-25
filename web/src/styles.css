@@ -328,6 +328,8 @@ textarea, .pair input { background: var(--bg); border: 1px solid var(--line); bo
 .about .logo { height: 20px; margin: 4px 0 12px; }
 .about h2 { padding: 0; }
 .about p { margin: 6px 0; line-height: 1.45; }
+.about dl { display: grid; grid-template-columns: max-content 1fr; gap: 4px 14px; margin: 8px 0 12px; }
+.about dd { text-align: left; }
 .about a, .statusbar .link { color: var(--accent); }
 .libraries { list-style: none; margin: 4px 0 8px; padding: 0; max-height: 300px; overflow-y: auto; border: 1px solid var(--line); border-radius: 2px; }
 .libraries li + li { border-top: 1px solid var(--line); }

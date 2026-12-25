@@ -65,7 +65,12 @@ export function About({ version }: { version: string }) {
     <div className="help about">
       <Logo />
       <p>{tr('Version', 'Version')} {version}<br /><b>DENNIS REUTHER</b></p>
-      <p><Out to={REPOSITORY}>github.com/WEXiT/werkblick</Out></p>
+      <dl>
+        <dt>{tr('Website', 'Webseite')}</dt><dd><Out to="https://241193.de/">241193.de</Out></dd>
+        <dt>LinkedIn</dt><dd><Out to="https://www.linkedin.com/in/dennis-reuther-48a3ba24a/">Dennis Reuther</Out></dd>
+        <dt>{tr('Contact', 'Kontakt')}</dt><dd><a href="mailto:info@241193.de">info@241193.de</a></dd>
+        <dt>GitHub</dt><dd><Out to={REPOSITORY}>WEXiT/werkblick</Out></dd>
+      </dl>
       <h2>{tr('Licences', 'Lizenzen')}</h2>
       <p>{tr('Licence of Werkblick:', 'Lizenz von Werkblick:')} <Out to={`${REPOSITORY}/blob/main/LICENSE`}>MIT</Out>.</p>
       <p>{tr('The browser version contains Open CASCADE Technology 8 (LGPL-2.1 with exception), statically linked into a WebAssembly module of its own. With the scripts in', 'Die Browser-Version enthält Open CASCADE Technology 8 (LGPL-2.1 mit Ausnahme), statisch gebunden in ein eigenes WebAssembly-Modul. Mit den Skripten in')} <Out to={`${REPOSITORY}/tree/main/scripts`}>scripts</Out> {tr('it can be rebuilt with a modified version of the library.', 'lässt es sich mit einer geänderten Fassung der Bibliothek neu bauen.')}</p>
